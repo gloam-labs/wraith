@@ -1,8 +1,4 @@
-import { when } from "./prismaWhen";
-import type { Prisma } from "@prisma/client";
 import { parseNetwork, type Network } from "./network";
-import type { Prisma } from "@prisma/client";
-import { when } from "./prismaWhen";
 
 export const DEFAULT_BACKFILL_BATCH_SIZE = 5000;
 
@@ -350,10 +346,10 @@ export async function rebuildAccountSummaries(
 
   while (true) {
     const batch = await db.tokenTransfer.findMany({
-      where: {
-        network,
-        ...when<Prisma.AccountSummaryWhereInput>(lastId !== undefined, { id: { gt: lastId } }),
-      },
+      // Two whole objects rather than a conditional spread: a key that
+      // arrives by spread is not checked against the type (#292), and here
+      // both branches are checked in full.
+      where: lastId === undefined ? { network } : { network, id: { gt: lastId } },
       orderBy: { id: "asc" },
       take: batchSize,
       select: {
