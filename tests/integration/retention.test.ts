@@ -12,9 +12,10 @@ function assertSafeTestDatabase(databaseUrl: string | undefined): void {
   const parsed = new URL(databaseUrl);
   const host = parsed.hostname.toLowerCase();
   const dbName = parsed.pathname.replace(/^\//, "").toLowerCase();
-  const isLocalHost = host === "localhost" || host === "127.0.0.1" || host === "postgres" || host === "db";
-  const isTestDb = dbName.includes("test") || isLocalHost;
-  if (!isTestDb) {
+  const isLocalHost =
+    host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "postgres" || host === "db";
+  const isTestDb = dbName === "wraith_test" || dbName.endsWith("_test") || dbName.startsWith("test_");
+  if (!isLocalHost || !isTestDb) {
     throw new Error(
       `Refusing to run retention integration tests against non-test database: host=${host}, db=${dbName}`
     );
@@ -127,7 +128,7 @@ describeWithDb("Partition retention execution on real PostgreSQL (#294)", () => 
     });
 
     expect(result.archived).toBe(1);
-    expect(result.compressed).toBe(1);
+    expect(result.compressed).toBe(0);
     expect(result.skipped).toBeGreaterThanOrEqual(1);
 
     // Assert schema placement and data preservation in PostgreSQL
@@ -181,7 +182,7 @@ describeWithDb("Partition retention execution on real PostgreSQL (#294)", () => 
     });
 
     expect(secondResult.archived).toBe(0);
-    expect(secondResult.compressed).toBe(1);
+    expect(secondResult.compressed).toBe(0);
   });
 
   it("recovers cleanly from interrupted runs where partial partitions were already archived", async () => {

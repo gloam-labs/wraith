@@ -103,14 +103,14 @@ export async function runPartitionRetentionJob(options?: {
 
   for (const partition of plan.compress) {
     try {
+      // Adjusts TOAST tuple threshold for future writes without recompressing existing rows,
+      // so neither `compressed` nor `reclaimedBytes` is incremented here.
       await prisma.$executeRawUnsafe(
         `ALTER TABLE ${formatQualifiedIdentifier(partition.name)} SET (toast_tuple_target = 128)`
       );
-      compressed += 1;
-      reclaimedBytes += partition.sizeBytes;
     } catch (err) {
       failed += 1;
-      console.warn(`[retention] Failed to compress partition ${partition.name}:`, err);
+      console.warn(`[retention] Failed to update TOAST target for partition ${partition.name}:`, err);
     }
   }
 

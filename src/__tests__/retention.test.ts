@@ -117,9 +117,9 @@ describe("Partition retention unit tests (#294)", () => {
       });
 
       expect(result).toEqual({
-        compressed: 1,
+        compressed: 0,
         archived: 1,
-        reclaimedBytes: 8000,
+        reclaimedBytes: 5000,
         skipped: 1,
       });
 
