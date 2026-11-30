@@ -6,9 +6,12 @@
  * how a webhook and a poll start disagreeing. Both now go through here.
  */
 
+import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { recordOrderTerminal, terminalStatusOf } from "../metrics";
+import { when } from "../prismaWhen";
 import { isFailureStatus, recordMoneyFailure } from "./moneyFailures";
+import { isRefundOrReversalInProgress } from "./providerStatus";
 import { resolveEventNetwork } from "./webhook";
 
 export interface OfframpReconciliationEvent {
@@ -52,6 +55,22 @@ export async function reconcileOfframpOrder(
 
   const wasTerminal = terminalStatusOf(existing.status);
   const isTerminal = terminalStatusOf(status);
+  const isFailure = isFailureStatus(status);
+  const isUnwindMoving = isRefundOrReversalInProgress(status);
+
+  // Never let a late non-terminal event (such as an out-of-order
+  // `order.processing` webhook or a stale poll from the sweep) move a finished
+  // order back to in-flight or overwrite its settled figures. Terminal-to-
+  // terminal transitions (e.g. completed -> refunded), failure endings (e.g.
+  // `rejected`), and a refund or reversal in progress (e.g. `refund_pending`)
+  // remain allowed: an in-progress unwind updates status so the sweep picks it
+  // up again, and `recordMoneyFailure` runs when a final failure ending arrives.
+  if (wasTerminal && !isTerminal && !isFailure && !isUnwindMoving) {
+    console.warn(
+      `[linq] ignoring late non-terminal status "${status}" for offramp order ${event.orderId} (already "${existing.status}")`,
+    );
+    return true;
+  }
 
   if (status !== existing.status) {
     // Only write final amounts on a terminal transition. Writing them on an

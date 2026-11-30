@@ -346,10 +346,10 @@ export async function rebuildAccountSummaries(
 
   while (true) {
     const batch = await db.tokenTransfer.findMany({
-      where: {
-        network,
-        ...(lastId !== undefined ? { id: { gt: lastId } } : {}),
-      },
+      // Two whole objects rather than a conditional spread: a key that
+      // arrives by spread is not checked against the type (#292), and here
+      // both branches are checked in full.
+      where: lastId === undefined ? { network } : { network, id: { gt: lastId } },
       orderBy: { id: "asc" },
       take: batchSize,
       select: {

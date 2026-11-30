@@ -29,9 +29,12 @@
  * no function here that takes it without an `orderId`.
  */
 
+import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { recordOrderTerminal, terminalStatusOf } from "../metrics";
+import { when } from "../prismaWhen";
 import { isFailureStatus, recordMoneyFailure } from "./moneyFailures";
+import { isRefundOrReversalInProgress } from "./providerStatus";
 import { crossCheckAmountNgn, NGN_SCALE_FACTOR, resolveEventNetwork } from "./webhook";
 
 export type NgnOrderKind = "onramp" | "bill";
@@ -93,10 +96,10 @@ export async function recordNgnOrder(params: RecordNgnOrderParams): Promise<void
     amountStableCoin: String(amountStableCoin),
     amountNGN: String(amountNgn),
     rate: String(rate),
-    ...(status ? { status } : {}),
-    ...(billCategory ? { billCategory } : {}),
-    ...(provider ? { provider } : {}),
-  };
+    ...when<Prisma.NgnOrderUncheckedCreateInput>(Boolean(status), { status }),
+    ...when<Prisma.NgnOrderUncheckedCreateInput>(Boolean(billCategory), { billCategory }),
+    ...when<Prisma.NgnOrderUncheckedCreateInput>(Boolean(provider), { provider }),
+  } satisfies Omit<Prisma.NgnOrderUncheckedCreateInput, "network" | "orderId">;
 
   try {
     await prisma.ngnOrder.upsert({
@@ -196,6 +199,22 @@ export async function reconcileNgnOrder(event: {
   const status = event.status ?? event.event;
   const wasTerminal = terminalStatusOf(existing.status);
   const isTerminal = terminalStatusOf(status);
+  const isFailure = isFailureStatus(status);
+  const isUnwindMoving = isRefundOrReversalInProgress(status);
+
+  // Never let a late non-terminal event (such as an out-of-order
+  // `order.processing` webhook or a stale poll from the sweep) move a finished
+  // order back to in-flight or overwrite its settled figures. Terminal-to-
+  // terminal transitions (e.g. completed -> refunded), failure endings (e.g.
+  // `rejected`), and a refund or reversal in progress (e.g. `refund_pending`)
+  // remain allowed: an in-progress unwind updates status so the sweep picks it
+  // up again, and `recordMoneyFailure` runs when a final failure ending arrives.
+  if (wasTerminal && !isTerminal && !isFailure && !isUnwindMoving) {
+    console.warn(
+      `[linq] ignoring late non-terminal status "${status}" for ${existing.kind} order ${event.orderId} (already "${existing.status}")`,
+    );
+    return true;
+  }
 
   // Cross-check the provider's naira figure against the one we created the
   // order with. This is the only place both numbers exist: the router has the
@@ -228,11 +247,15 @@ export async function reconcileNgnOrder(event: {
     where: { network_orderId: { network, orderId: event.orderId } },
     data: {
       status,
-      ...(event.amountStableCoin != null
-        ? { settledStableCoin: String(event.amountStableCoin) }
-        : {}),
-      ...(persistSettledNgn ? { settledNGN: String(event.amountNGN) } : {}),
-      ...(event.txHash ? { txHash: event.txHash } : {}),
+      ...when<Prisma.NgnOrderUpdateInput>(event.amountStableCoin != null, {
+        settledStableCoin: String(event.amountStableCoin),
+      }),
+      ...when<Prisma.NgnOrderUpdateInput>(persistSettledNgn, {
+        settledNGN: String(event.amountNGN),
+      }),
+      ...when<Prisma.NgnOrderUpdateInput>(Boolean(event.txHash), {
+        txHash: event.txHash,
+      }),
     },
   });
 
@@ -242,7 +265,7 @@ export async function reconcileNgnOrder(event: {
   // this record the only thing that ever learns about the failure is a
   // client that happens to poll. A poll recording the same order hits the
   // same (network, kind, orderId) row, so webhook plus poll is one incident.
-  if (isFailureStatus(status)) {
+  if (isFailure) {
     await recordMoneyFailure({
       network: existing.network,
       rail: existing.kind === "bill" ? "bill" : "onramp",
