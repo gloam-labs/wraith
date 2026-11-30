@@ -1,3 +1,4 @@
+import { when } from "../prismaWhen";
 import { Router, Request, Response, NextFunction } from "express";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
@@ -132,7 +133,7 @@ export function createWebhooksRouter(): Router {
 
         const existing = await prisma.webhookSubscription.findUnique({ where: { id } });
         if (!existing) {
-          res.status(404).json({ error: "Subscription not found" });
+          res.status(404).json({ error: "Subscription not found", code: "not_found" });
           return;
         }
 
@@ -165,7 +166,7 @@ export function createWebhooksRouter(): Router {
 
         const existing = await prisma.webhookSubscription.findUnique({ where: { id } });
         if (!existing) {
-          res.status(404).json({ error: "Subscription not found" });
+          res.status(404).json({ error: "Subscription not found", code: "not_found" });
           return;
         }
 
@@ -173,7 +174,10 @@ export function createWebhooksRouter(): Router {
         if (!query) return;
         const { status, limit, offset } = query;
 
-        const where = { subscriptionId: id, ...(status ? { status } : {}) };
+        const where: Prisma.WebhookDeliveryWhereInput = {
+          subscriptionId: id,
+          ...when<Prisma.WebhookDeliveryWhereInput>(Boolean(status), { status }),
+        };
 
         const [total, deliveries] = await prisma.$transaction([
           prisma.webhookDelivery.count({ where }),
