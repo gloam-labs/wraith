@@ -706,6 +706,10 @@ export function createOfframpRouter(
 
     res.json({
       ...live,
+      // The provider may leave the amounts out of a status answer. The reply
+      // promises both, so fall back to what the order was placed for.
+      amountStableCoin: live.amountStableCoin ?? Number(row.amountStableCoin),
+      amountNGN: live.amountNGN ?? Number(row.amountNGN),
       id: row.publicId,
       status: statusForClients(live.status),
       providerStatus: live.status,

@@ -33,7 +33,14 @@ const mockUpdate = jest.fn(async (args?: unknown) => {
   if (data) Object.assign(store!, data);
   return store;
 });
-const mockUpsert = jest.fn(async (_args?: unknown) => ({}));
+// The incident table: `incident` is what a lookup finds. A successful upsert
+// stores one, the way the real table would.
+let incident: { id: number } | null = null;
+const mockUpsert = jest.fn(async (_args?: unknown) => {
+  incident = { id: 1 };
+  return {};
+});
+const mockFindIncident = jest.fn(async (_args?: unknown) => incident);
 
 jest.mock("../../db", () => ({
   prisma: {
@@ -43,6 +50,7 @@ jest.mock("../../db", () => ({
     },
     moneyFailure: {
       upsert: (args: unknown) => mockUpsert(args),
+      findUnique: (args: unknown) => mockFindIncident(args),
     },
   },
 }));
@@ -106,6 +114,8 @@ const BASE_EVENT = {
 
 beforeEach(() => {
   store = makeRow();
+  incident = null;
+  mockFindIncident.mockClear();
   mockFindUnique.mockClear();
   mockUpdate.mockClear();
   mockUpsert.mockClear();
@@ -135,6 +145,39 @@ describe("reconcileOfframpOrder — idempotency on repeated polls", () => {
     expect(mockUpdate).not.toHaveBeenCalled();
     // Counter and upsert must not fire on a repeat poll of an already-failed order.
     expect(mockMoneyFailuresInc).not.toHaveBeenCalled();
+    expect(mockUpsert).not.toHaveBeenCalled();
+  });
+
+  it("a failure whose incident was never written is recorded by the next poll, once", async () => {
+    // The incident write is best-effort and never throws. Here it is lost on
+    // the transition: the status is stored, the incident is not.
+    mockUpsert.mockImplementationOnce(async () => {
+      throw new Error("database briefly away");
+    });
+    await reconcileOfframpOrder(BASE_EVENT);
+    expect(incident).toBeNull();
+
+    // Next poll: status unchanged, no incident on record, so it is written now.
+    mockUpsert.mockClear();
+    await reconcileOfframpOrder(BASE_EVENT);
+    expect(mockUpsert).toHaveBeenCalledTimes(1);
+    expect(incident).not.toBeNull();
+
+    // And the poll after that finds it and writes nothing.
+    mockUpsert.mockClear();
+    mockMoneyFailuresInc.mockClear();
+    await reconcileOfframpOrder(BASE_EVENT);
+    expect(mockUpsert).not.toHaveBeenCalled();
+    expect(mockMoneyFailuresInc).not.toHaveBeenCalled();
+  });
+
+  it("does not guess when the incident lookup itself fails", async () => {
+    await reconcileOfframpOrder(BASE_EVENT);
+    mockUpsert.mockClear();
+    mockFindIncident.mockImplementationOnce(async () => {
+      throw new Error("database briefly away");
+    });
+    await expect(reconcileOfframpOrder(BASE_EVENT)).resolves.toBe(true);
     expect(mockUpsert).not.toHaveBeenCalled();
   });
 

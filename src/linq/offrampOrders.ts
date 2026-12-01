@@ -83,13 +83,18 @@ export async function reconcileOfframpOrder(
       where: { network_orderId: { network, orderId: event.orderId } },
       data: {
         status,
-        ...(isFinalTransition && event.amountStableCoin != null
-          ? { settledStableCoin: String(event.amountStableCoin) }
-          : {}),
-        ...(isFinalTransition && event.amountNGN != null
-          ? { settledNGN: String(event.amountNGN) }
-          : {}),
-        ...(event.txHash ? { depositTxHash: event.txHash } : {}),
+        // `when<>()`, not a bare conditional spread: a spread hides a
+        // misspelt field name from the compiler (#292).
+        ...when<Prisma.OfframpOrderUpdateInput>(
+          isFinalTransition && event.amountStableCoin != null,
+          { settledStableCoin: String(event.amountStableCoin) },
+        ),
+        ...when<Prisma.OfframpOrderUpdateInput>(isFinalTransition && event.amountNGN != null, {
+          settledNGN: String(event.amountNGN),
+        }),
+        ...when<Prisma.OfframpOrderUpdateInput>(Boolean(event.txHash), {
+          depositTxHash: event.txHash,
+        }),
       },
     });
 
@@ -115,7 +120,8 @@ export async function reconcileOfframpOrder(
     // the event carries them and the row does not already have them. A webhook
     // arriving after a poll has already set the terminal status is the common
     // case for txHash delivery.
-    const extraFields: Record<string, string> = {};
+    // Typed as the row's own update shape, so a wrong field name cannot compile.
+    const extraFields: Prisma.OfframpOrderUpdateInput = {};
     if (event.txHash && !existing.depositTxHash)
       extraFields.depositTxHash = event.txHash;
     if (isTerminal !== null && event.amountStableCoin != null && existing.settledStableCoin == null)
@@ -128,6 +134,38 @@ export async function reconcileOfframpOrder(
         where: { network_orderId: { network, orderId: event.orderId } },
         data: extraFields,
       });
+    }
+
+    // The incident write on the way into a failure status is best-effort and
+    // never throws. If it was lost, the status is already stored and the
+    // branch above will not run again, so nothing would ever record this
+    // failed payout. Look once, and write it only when it is missing: a
+    // re-poll of a recorded failure still counts nothing.
+    if (isFailureStatus(status)) {
+      const recorded = await prisma.moneyFailure
+        .findUnique({
+          where: {
+            network_kind_orderId: {
+              network: existing.network,
+              kind: "payout_rejected",
+              orderId: event.orderId,
+            },
+          },
+          select: { id: true },
+        })
+        .catch(() => undefined);
+      // `undefined` means the lookup itself failed: do not guess, try next time.
+      if (recorded === null) {
+        await recordMoneyFailure({
+          network: existing.network,
+          rail: "offramp",
+          kind: "payout_rejected",
+          orderId: event.orderId,
+          publicId: existing.publicId,
+          providerCode: status,
+          message: `Offramp order ended as "${status}" — the naira payout did not complete.`,
+        });
+      }
     }
   }
 
