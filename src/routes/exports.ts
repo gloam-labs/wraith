@@ -9,6 +9,7 @@ import { finished } from "stream/promises";
 import { z } from "zod";
 import { requestNetwork } from "../middleware/network";
 import { parseOr400 } from "../openapi/validation";
+import { optionalAddressQuerySchema } from "../openapi/schemas";
 import type { Network } from "../network";
 import { getCachedTokenDecimals } from "../tokenCache";
 
@@ -37,7 +38,7 @@ const DEFAULT_MAX_ROWS = Math.min(
 // ── Query-param schema ────────────────────────────────────────────────────────
 // Exported so the OpenAPI build can reference it.
 export const exportQuerySchema = z.object({
-  address:    z.string().trim().optional(),
+  address:    optionalAddressQuerySchema(),
   contractId: z.string().trim().optional(),
   fromLedger: z.coerce.number().int().min(0).optional(),
   toLedger:   z.coerce.number().int().min(0).optional(),
