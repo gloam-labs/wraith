@@ -83,6 +83,9 @@ export function resolveSacContractIds(network?: Network): string[] {
   return net === "mainnet" ? [] : [DEFAULT_XLM_SAC_TESTNET];
 }
 
+// The stealth-announcer list lives beside the feed that depends on it.
+export { resolveStealthAnnouncerContractIds } from "./stealth/announcements";
+
 /**
  * Every contract a network's loop would ask the RPC for.
  *
@@ -92,10 +95,17 @@ export function resolveSacContractIds(network?: Network): string[] {
  * chain*. A loop must never be started with one.
  */
 export function resolveWatchedContractIds(network?: Network): string[] {
-  return [...new Set([...resolveSacContractIds(network), ...resolveNftContractIds(network)])];
+  return [
+    ...new Set([
+      ...resolveSacContractIds(network),
+      ...resolveNftContractIds(network),
+      ...resolveStealthAnnouncerContractIds(network),
+    ]),
+  ];
 }
 import { initTokenCache } from "./tokenCache";
 import { readIntEnv } from "./utils/env";
+import { resolveStealthAnnouncerContractIds } from "./stealth/announcements";
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 // These stay process-wide: they describe how hard to poll, not which chain.
