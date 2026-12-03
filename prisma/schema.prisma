@@ -205,6 +205,20 @@ model LpShareTransfer {
   @@schema("wraith")
 }
 
+// ─── Known Liquidity Pools ───────────────────────────────────────────────────
+// Durable per-network registry of contracts established as liquidity pools.
+// Kept separate from LpShareTransfer so `pruneOldTransfers` can delete
+// historical LP-share rows older than RETENTION_DAYS without making the
+// indexer forget a quiet pool across restarts (#443).
+model KnownLpPool {
+  network     String   @default("testnet")
+  poolId      String
+  firstSeenAt DateTime @default(now())
+
+  @@id([network, poolId])
+  @@schema("wraith")
+}
+
 // ─── Account Summaries ────────────────────────────────────────────────────────
 model AccountSummary {
   id             Int      @id @default(autoincrement())

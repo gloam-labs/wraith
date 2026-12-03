@@ -1424,6 +1424,7 @@ run docs:openapi` (and the deployment's network settings).
 | `POLL_INTERVAL_MS`         | `6000`        | Polling interval in ms (\~1 ledger ≈ 6 s)                                                     |
 | `OHLC_REFRESH_INTERVAL_MS` | disabled | Enables the candles read route and worker with a positive integer interval in ms (max 2147483647). Requires working single-network OHLC aggregates. Invalid, unset, `0`, or `SKIP_INDEXER=true` disables both. |
 | `CONTRACT_IDS`             | *(all)*       | Comma-separated token contract IDs to watch. Empty = watch all (very heavy on mainnet)        |
+| `LP_POOL_CONTRACT_IDS`     | *(empty)*     | Comma-separated liquidity-pool contract IDs to watch and treat as pools from startup (`LP_POOL_CONTRACT_IDS_TESTNET` / `LP_POOL_CONTRACT_IDS_MAINNET` override per network; empty falls through). |
 | `EVENTS_BATCH_SIZE`        | `10000`       | Max events per RPC call (Stellar RPC hard-cap is 10 000)                                      |
 | `RETENTION_DAYS`           | `30`          | Delete transfers older than N days (keeps DB within free-tier limits)                         |
 | `BACKFILL_BATCH_SIZE`      | `5000`        | Rows per keyset page when running `npm run backfill:summaries`                                |
@@ -1445,6 +1446,12 @@ Wraith resolves the RPC endpoint per network:
 ### Indexer Source Fallback
 
 If `HORIZON_URL` is set, the indexer checks the RPC source first and switches to Horizon when the RPC health check fails. It switches back automatically once RPC becomes healthy again.
+
+### Liquidity pools
+
+To index a liquidity pool, list its contract ID in `LP_POOL_CONTRACT_IDS` (or `LP_POOL_CONTRACT_IDS_TESTNET` / `LP_POOL_CONTRACT_IDS_MAINNET` for per-network configuration — the per-network variable wins when non-empty and an empty per-network variable falls through to `LP_POOL_CONTRACT_IDS`). Putting a pool in `LP_POOL_CONTRACT_IDS` both adds it to the RPC watch list so its events are fetched and marks it as a known pool from startup, which is required for pools that only emit bare SEP-41 `mint`/`burn` share events. Contracts that emit explicit `deposit`/`withdraw` events also register themselves in the durable `KnownLpPool` table when observed (still requiring them to be in the RPC watch list), so pool recognition survives `RETENTION_DAYS` pruning and restarts. A pool's own share `mint` and `burn` events are also stored as ordinary token transfers (`TokenTransfer`).
+
+**Cost on mainnet.** There is no cap on how many pools are listed or on how fast one emits: every event from a listed pool is fetched and written as a row. A single busy mainnet contract can fill the database, so add mainnet pools one at a time and watch the database after each. A value that is not a valid contract address is ignored with a warning in the log.
 
 ### Mainnet RPC Providers
 

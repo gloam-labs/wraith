@@ -87,6 +87,28 @@ export function resolveSacContractIds(network?: Network): string[] {
 export { resolveStealthAnnouncerContractIds } from "./stealth/announcements";
 
 /**
+ * Build the deduplicated RPC watch list from configured SAC, NFT, and LP pool
+ * contract IDs. Shared by {@link resolveWatchedContractIds},
+ * {@link createLoopState}, and {@link _createLoopForTesting} so the lists
+ * checked by `planNetworks` and sent to `fetchEvents` cannot drift.
+ */
+function buildWatchedContractIds(
+  sacContractIds: readonly string[],
+  nftContractIds: readonly string[],
+  lpPoolContractIds: readonly string[],
+  stealthAnnouncerContractIds: readonly string[] = [],
+): string[] {
+  return [
+    ...new Set([
+      ...sacContractIds,
+      ...nftContractIds,
+      ...lpPoolContractIds,
+      ...stealthAnnouncerContractIds,
+    ]),
+  ];
+}
+
+/**
  * Every contract a network's loop would ask the RPC for.
  *
  * Exists so the "is there anything to watch" question has one answer. An empty
@@ -95,13 +117,12 @@ export { resolveStealthAnnouncerContractIds } from "./stealth/announcements";
  * chain*. A loop must never be started with one.
  */
 export function resolveWatchedContractIds(network?: Network): string[] {
-  return [
-    ...new Set([
-      ...resolveSacContractIds(network),
-      ...resolveNftContractIds(network),
-      ...resolveStealthAnnouncerContractIds(network),
-    ]),
-  ];
+  return buildWatchedContractIds(
+    resolveSacContractIds(network),
+    resolveNftContractIds(network),
+    resolveLpPoolIds(network),
+    resolveStealthAnnouncerContractIds(network),
+  );
 }
 import { initTokenCache } from "./tokenCache";
 import { readIntEnv } from "./utils/env";
@@ -165,6 +186,7 @@ export type LoopState = {
   network: Network;
   sacContractIds: string[];
   nftContractIds: string[];
+  lpPoolContractIds: string[];
   /** Deduplicated union — we never request the same contract twice. */
   allContractIds: string[];
   sourceSwitcher: SourceSwitcher;
@@ -201,13 +223,20 @@ const loops = new Map<Network, LoopState>();
 export function createLoopState(network: Network): LoopState {
   const sacContractIds = resolveSacContractIds(network);
   const nftContractIds = resolveNftContractIds(network);
+  const lpPoolContractIds = resolveLpPoolIds(network);
   const suffix = network.toUpperCase();
 
   return {
     network,
     sacContractIds,
     nftContractIds,
-    allContractIds: [...new Set([...sacContractIds, ...nftContractIds])],
+    lpPoolContractIds,
+    allContractIds: buildWatchedContractIds(
+      sacContractIds,
+      nftContractIds,
+      lpPoolContractIds,
+      resolveStealthAnnouncerContractIds(network),
+    ),
     sourceSwitcher: createSourceSwitcherWithConfig({
       network,
       // Horizon is per-network for the same reason as RPC: one shared
@@ -223,7 +252,7 @@ export function createLoopState(network: Network): LoopState {
     totalIndexed: 0,
     pollCycleCount: 0,
     tombstoneCycleCount: 0,
-    knownLpPools: new Set(resolveLpPoolIds(network)),
+    knownLpPools: new Set(lpPoolContractIds),
     stopped: false,
   };
 }
@@ -365,7 +394,14 @@ export function _createLoopForTesting(
 ): LoopState {
   const loop = createLoopState(network);
   if (overrides) Object.assign(loop, overrides);
-  loop.allContractIds = [...new Set([...loop.sacContractIds, ...loop.nftContractIds])];
+  if (!overrides?.allContractIds) {
+    loop.allContractIds = buildWatchedContractIds(
+      loop.sacContractIds,
+      loop.nftContractIds,
+      loop.lpPoolContractIds,
+      resolveStealthAnnouncerContractIds(network),
+    );
+  }
   loops.set(network, loop);
   return loop;
 }
@@ -519,7 +555,7 @@ async function pollOnce(
  * `workers` (default `INGEST_WORKERS`). Returns the highest ledger seen.
  *
  * `workers` changes how fast the window is ingested, never what is indexed:
- * both branches watch the same contracts (SAC and NFT), fetch through the same
+ * both branches watch the same contracts (SAC, NFT, and LP pool), fetch through the same
  * source switcher, and hand events to the same `processEventBatch` (#203).
  */
 export async function ingestWindow(
@@ -596,6 +632,10 @@ export async function startIndexer(network?: Network): Promise<void> {
   } else {
     console.log(`[indexer/${net}] NFT auto-detection enabled (set NFT_CONTRACT_IDS for explicit watch)`);
   }
+  console.log(
+    `[indexer/${net}] Watching LP pool contracts (${loop.lpPoolContractIds.length})` +
+      (loop.lpPoolContractIds.length > 0 ? `: ${loop.lpPoolContractIds.join(", ")}` : "")
+  );
 
   // ── Determine start ledger ──────────────────────────────────────────────────
   const latestLedger = await withRetry(() => loop.sourceSwitcher.getLatestLedger());
@@ -691,9 +731,9 @@ export function planNetworks(networks: Network[] = enabledNetworks()): Network[]
         // Skipped, never thrown: an unconfigured watch list is a reason not to
         // index one network, not a reason to stop the API or the other loop.
         throw new Error(
-          `no contracts to watch on ${net}. Set NFT_CONTRACT_IDS_${net.toUpperCase()} ` +
-            `and/or SAC_CONTRACT_IDS_${net.toUpperCase()}. An empty watch list is not ` +
-            `started because it would request every contract event on the chain.`,
+          `no contracts to watch on ${net}. Set NFT_CONTRACT_IDS_${net.toUpperCase()}, ` +
+            `SAC_CONTRACT_IDS_${net.toUpperCase()} and/or LP_POOL_CONTRACT_IDS_${net.toUpperCase()}. ` +
+            `An empty watch list is not started because it would request every contract event on the chain.`,
         );
       }
       runnable.push(net);
