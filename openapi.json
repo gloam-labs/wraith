@@ -1081,6 +1081,28 @@
           },
           {
             "schema": {
+              "type": "string",
+              "nullable": true,
+              "description": "CAP-84 uint64 sender muxed contract ID to filter by"
+            },
+            "required": false,
+            "description": "CAP-84 uint64 sender muxed contract ID to filter by",
+            "name": "fromMuxedId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "nullable": true,
+              "description": "CAP-84 uint64 muxed contract ID to filter by"
+            },
+            "required": false,
+            "description": "CAP-84 uint64 muxed contract ID to filter by",
+            "name": "toMuxedId",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "integer",
               "nullable": true
             },
@@ -1266,6 +1288,14 @@
                             "nullable": true,
                             "minLength": 1,
                             "example": "GABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                          },
+                          "fromMuxedId": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "toMuxedId": {
+                            "type": "string",
+                            "nullable": true
                           },
                           "amount": {
                             "type": "string"
@@ -1452,6 +1482,28 @@
           },
           {
             "schema": {
+              "type": "string",
+              "nullable": true,
+              "description": "CAP-84 uint64 sender muxed contract ID to filter by"
+            },
+            "required": false,
+            "description": "CAP-84 uint64 sender muxed contract ID to filter by",
+            "name": "fromMuxedId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "nullable": true,
+              "description": "CAP-84 uint64 muxed contract ID to filter by"
+            },
+            "required": false,
+            "description": "CAP-84 uint64 muxed contract ID to filter by",
+            "name": "toMuxedId",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "integer",
               "nullable": true
             },
@@ -1637,6 +1689,14 @@
                             "nullable": true,
                             "minLength": 1,
                             "example": "GABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                          },
+                          "fromMuxedId": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "toMuxedId": {
+                            "type": "string",
+                            "nullable": true
                           },
                           "amount": {
                             "type": "string"
@@ -1823,6 +1883,28 @@
           },
           {
             "schema": {
+              "type": "string",
+              "nullable": true,
+              "description": "CAP-84 uint64 sender muxed contract ID to filter by"
+            },
+            "required": false,
+            "description": "CAP-84 uint64 sender muxed contract ID to filter by",
+            "name": "fromMuxedId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "nullable": true,
+              "description": "CAP-84 uint64 muxed contract ID to filter by"
+            },
+            "required": false,
+            "description": "CAP-84 uint64 muxed contract ID to filter by",
+            "name": "toMuxedId",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "integer",
               "nullable": true
             },
@@ -2009,6 +2091,14 @@
                             "minLength": 1,
                             "example": "GABCDEFGHIJKLMNOPQRSTUVWXYZ"
                           },
+                          "fromMuxedId": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "toMuxedId": {
+                            "type": "string",
+                            "nullable": true
+                          },
                           "amount": {
                             "type": "string"
                           },
@@ -2190,6 +2280,28 @@
             },
             "required": false,
             "name": "token",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "nullable": true,
+              "description": "CAP-84 uint64 sender muxed contract ID to filter by"
+            },
+            "required": false,
+            "description": "CAP-84 uint64 sender muxed contract ID to filter by",
+            "name": "fromMuxedId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "nullable": true,
+              "description": "CAP-84 uint64 muxed contract ID to filter by"
+            },
+            "required": false,
+            "description": "CAP-84 uint64 muxed contract ID to filter by",
+            "name": "toMuxedId",
             "in": "query"
           },
           {
@@ -2406,6 +2518,14 @@
                             "nullable": true,
                             "minLength": 1,
                             "example": "GABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                          },
+                          "fromMuxedId": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "toMuxedId": {
+                            "type": "string",
+                            "nullable": true
                           },
                           "amount": {
                             "type": "string"
@@ -3178,6 +3298,28 @@
           },
           {
             "schema": {
+              "type": "string",
+              "nullable": true,
+              "description": "CAP-84 uint64 sender muxed contract ID to filter by"
+            },
+            "required": false,
+            "description": "CAP-84 uint64 sender muxed contract ID to filter by",
+            "name": "fromMuxedId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "nullable": true,
+              "description": "CAP-84 uint64 muxed contract ID to filter by"
+            },
+            "required": false,
+            "description": "CAP-84 uint64 muxed contract ID to filter by",
+            "name": "toMuxedId",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "integer",
               "nullable": true
             },
@@ -3363,6 +3505,14 @@
                             "nullable": true,
                             "minLength": 1,
                             "example": "GABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                          },
+                          "fromMuxedId": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "toMuxedId": {
+                            "type": "string",
+                            "nullable": true
                           },
                           "amount": {
                             "type": "string"

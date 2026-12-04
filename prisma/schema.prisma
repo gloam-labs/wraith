@@ -40,6 +40,9 @@ model TokenTransfer {
   eventType      String
   fromAddress    String?
   toAddress      String?
+  // CAP-84 muxed contract sender/recipient sub-account IDs (uint64 stored as decimal string, #351).
+  fromMuxedId    String?
+  toMuxedId      String?
   amount         String
   ledger         Int
   ledgerClosedAt DateTime
@@ -52,7 +55,9 @@ model TokenTransfer {
 
   @@unique([network, eventId])
   @@index([network, toAddress])
+  @@index([network, toAddress, toMuxedId])
   @@index([network, fromAddress])
+  @@index([network, fromAddress, fromMuxedId])
   @@index([network, contractId])
   @@index([network, ledger])
   @@index([network, txHash])

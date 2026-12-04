@@ -48,9 +48,11 @@ const ALICE = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 const BOB   = "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBWWHF";
 const CAROL = "GCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCWWHF";
 
-type TransferOverrides = Partial<Omit<ReturnType<typeof baseTransfer>, "fromAddress" | "toAddress">> & {
+type TransferOverrides = Partial<Omit<ReturnType<typeof baseTransfer>, "fromAddress" | "toAddress" | "fromMuxedId" | "toMuxedId">> & {
   fromAddress?: string | null;
   toAddress?: string | null;
+  fromMuxedId?: string | null;
+  toMuxedId?: string | null;
 };
 
 function makeTransfer(overrides: TransferOverrides = {}) {
@@ -65,6 +67,8 @@ function baseTransfer() {
     eventType: "transfer",
     fromAddress: BOB,
     toAddress: ALICE,
+    fromMuxedId: null as string | null,
+    toMuxedId: null as string | null,
     amount: "10000000000",        // 1000.0000000 tokens
     ledger: 1000,
     ledgerClosedAt: new Date("2025-01-01T00:00:00Z"),
@@ -207,6 +211,50 @@ describe("Transfer route handlers", () => {
       expect(res.status).toBe(200);
       expect(mockQueryTransfers).toHaveBeenCalledWith(
         expect.objectContaining({ contractId: CONTRACT_A, direction: "incoming" })
+      );
+    });
+
+    it("forwards CAP-84 fromMuxedId and toMuxedId filters to queryTransfers and queryAllTransfers", async () => {
+      mockQueryTransfers.mockResolvedValue({ total: 0, transfers: [], hasMore: false, nextCursor: null });
+      mockQueryAllTransfers.mockResolvedValue({ total: 0, transfers: [], hasMore: false, nextCursor: null });
+
+      const incomingRes = await request(app)
+        .get(`/transfers/incoming/${CONTRACT_A}`)
+        .query({ toMuxedId: "18446744073709551615" });
+
+      expect(incomingRes.status).toBe(200);
+      expect(mockQueryTransfers).toHaveBeenCalledWith(
+        expect.objectContaining({
+          address: CONTRACT_A,
+          direction: "incoming",
+          toMuxedId: "18446744073709551615",
+        })
+      );
+
+      const outgoingRes = await request(app)
+        .get(`/transfers/outgoing/${CONTRACT_A}`)
+        .query({ fromMuxedId: "99" });
+
+      expect(outgoingRes.status).toBe(200);
+      expect(mockQueryTransfers).toHaveBeenCalledWith(
+        expect.objectContaining({
+          address: CONTRACT_A,
+          direction: "outgoing",
+          fromMuxedId: "99",
+        })
+      );
+
+      const allRes = await request(app)
+        .get(`/transfers/address/${CONTRACT_A}`)
+        .query({ fromMuxedId: "7", toMuxedId: "42" });
+
+      expect(allRes.status).toBe(200);
+      expect(mockQueryAllTransfers).toHaveBeenCalledWith(
+        expect.objectContaining({
+          address: CONTRACT_A,
+          fromMuxedId: "7",
+          toMuxedId: "42",
+        })
       );
     });
 

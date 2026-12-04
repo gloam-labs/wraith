@@ -75,7 +75,7 @@ export function createTransfersRouter(): Router {
       try {
         const parsed = parseOr400(transferQuerySchema, { ...req.params, ...req.query }, res);
         if (!parsed) return;
-        const { address, contractId, fromLedger, toLedger, fromDate, toDate, eventType, limit, offset, cursor, $filter, $select, token } = parsed as {
+        const { address, contractId, fromLedger, toLedger, fromDate, toDate, eventType, limit, offset, cursor, $filter, $select, token, fromMuxedId, toMuxedId } = parsed as {
           address: string;
           contractId?: string;
           fromLedger?: number;
@@ -89,6 +89,8 @@ export function createTransfersRouter(): Router {
           $filter?: string;
           $select?: string[];
           token?: string;
+          fromMuxedId?: string;
+          toMuxedId?: string;
         };
 
         const network = requestNetwork(req);
@@ -99,6 +101,8 @@ export function createTransfersRouter(): Router {
           direction: "incoming",
           contractId,
           token,
+          fromMuxedId,
+          toMuxedId,
           filter: $filter,
           select: $select as string[] | undefined,
           cursor,
@@ -140,7 +144,7 @@ export function createTransfersRouter(): Router {
       try {
         const parsed = parseOr400(transferQuerySchema, { ...req.params, ...req.query }, res);
         if (!parsed) return;
-        const { address, contractId, fromLedger, toLedger, fromDate, toDate, eventType, limit, offset, cursor, $filter, $select, token } = parsed as {
+        const { address, contractId, fromLedger, toLedger, fromDate, toDate, eventType, limit, offset, cursor, $filter, $select, token, fromMuxedId, toMuxedId } = parsed as {
           address: string;
           contractId?: string;
           fromLedger?: number;
@@ -154,6 +158,8 @@ export function createTransfersRouter(): Router {
           $filter?: string;
           $select?: string[];
           token?: string;
+          fromMuxedId?: string;
+          toMuxedId?: string;
         };
 
         const network = requestNetwork(req);
@@ -164,6 +170,8 @@ export function createTransfersRouter(): Router {
           direction: "outgoing",
           contractId,
           token,
+          fromMuxedId,
+          toMuxedId,
           filter: $filter,
           select: $select as string[] | undefined,
           cursor,
@@ -217,7 +225,7 @@ export function createTransfersRouter(): Router {
       try {
         const parsed = parseOr400(transferQuerySchema, { ...req.params, ...req.query }, res);
         if (!parsed) return;
-        const { address, contractId, fromLedger, toLedger, fromDate, toDate, eventType, limit, offset, token, cursor, $filter, $select } = parsed as {
+        const { address, contractId, fromLedger, toLedger, fromDate, toDate, eventType, limit, offset, token, fromMuxedId, toMuxedId, cursor, $filter, $select } = parsed as {
           address: string;
           contractId?: string;
           fromLedger?: number;
@@ -228,6 +236,8 @@ export function createTransfersRouter(): Router {
           limit: number;
           offset: number;
           token?: string;
+          fromMuxedId?: string;
+          toMuxedId?: string;
           cursor?: string;
           $filter?: string;
           $select?: string[];
@@ -240,6 +250,8 @@ export function createTransfersRouter(): Router {
           address,
           contractId,
           token,
+          fromMuxedId,
+          toMuxedId,
           filter: $filter,
           select: $select as string[] | undefined,
           cursor,
@@ -296,7 +308,7 @@ export function createTransfersRouter(): Router {
           res,
         );
         if (!parsed) return;
-        const { address, contractId, fromLedger, toLedger, fromDate, toDate, eventType, token } = parsed as {
+        const { address, contractId, fromLedger, toLedger, fromDate, toDate, eventType, token, fromMuxedId, toMuxedId } = parsed as {
           address: string;
           contractId?: string;
           fromLedger?: number;
@@ -305,6 +317,8 @@ export function createTransfersRouter(): Router {
           toDate?: Date;
           eventType?: string[];
           token?: string;
+          fromMuxedId?: string;
+          toMuxedId?: string;
         };
 
         // Always fetch with offset=0 and enforce a 10,000 row limit for CSV export
@@ -315,6 +329,8 @@ export function createTransfersRouter(): Router {
           address,
           contractId,
           token,
+          fromMuxedId,
+          toMuxedId,
           fromLedger,
           toLedger,
           fromDate,

@@ -40,6 +40,8 @@ export const typeDefs = `#graphql
     eventType: String!
     fromAddress: String
     toAddress: String
+    fromMuxedId: String
+    toMuxedId: String
     amount: String!
     displayAmount: String
     ledger: Int!
@@ -93,6 +95,10 @@ export const typeDefs = `#graphql
       eventTypes: [String!]
       "Filter to a specific token contract, as contractId does."
       token: String
+      "Filter by CAP-84 uint64 sender muxed contract ID (decimal string)."
+      fromMuxedId: String
+      "Filter by CAP-84 uint64 muxed contract ID (decimal string)."
+      toMuxedId: String
     ): TransferConnection!
     transferByTx(txHash: String!, network: Network): [Transfer!]!
     summary(address: String!, contractId: String, network: Network): [TokenSummary!]!
@@ -163,6 +169,8 @@ export interface TransfersArgs {
   toDate?: string | null;
   eventTypes?: string[] | null;
   token?: string | null;
+  fromMuxedId?: string | null;
+  toMuxedId?: string | null;
 }
 
 /**
@@ -192,6 +200,8 @@ function parseTransfersArgs(args: TransfersArgs) {
   const parsed = transferQuerySchema.safeParse({
     address: args.address,
     contractId: args.contractId ?? undefined,
+    fromMuxedId: args.fromMuxedId ?? undefined,
+    toMuxedId: args.toMuxedId ?? undefined,
     fromLedger: args.fromLedger ?? undefined,
     toLedger: args.toLedger ?? undefined,
     fromDate: args.fromDate ?? undefined,
@@ -252,6 +262,8 @@ export const resolvers = {
         address: args.address,
         contractId: args.contractId ?? undefined,
         token: validated.token,
+        fromMuxedId: validated.fromMuxedId,
+        toMuxedId: validated.toMuxedId,
         cursor: validated.cursor,
         fromLedger: validated.fromLedger,
         toLedger: validated.toLedger,

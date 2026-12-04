@@ -672,6 +672,10 @@ export interface paths {
                     /** @description Token contract ID to filter by */
                     contractId?: string | null;
                     token?: string;
+                    /** @description CAP-84 uint64 sender muxed contract ID to filter by */
+                    fromMuxedId?: string | null;
+                    /** @description CAP-84 uint64 muxed contract ID to filter by */
+                    toMuxedId?: string | null;
                     fromLedger?: number | null;
                     toLedger?: number | null;
                     /** @description Inclusive lower bound on ledgerClosedAt */
@@ -725,6 +729,8 @@ export interface paths {
                                 fromAddress: string | null;
                                 /** @example GABCDEFGHIJKLMNOPQRSTUVWXYZ */
                                 toAddress: string | null;
+                                fromMuxedId?: string | null;
+                                toMuxedId?: string | null;
                                 amount: string;
                                 displayAmount: string;
                                 ledger: number;
@@ -815,6 +821,10 @@ export interface paths {
                     /** @description Token contract ID to filter by */
                     contractId?: string | null;
                     token?: string;
+                    /** @description CAP-84 uint64 sender muxed contract ID to filter by */
+                    fromMuxedId?: string | null;
+                    /** @description CAP-84 uint64 muxed contract ID to filter by */
+                    toMuxedId?: string | null;
                     fromLedger?: number | null;
                     toLedger?: number | null;
                     /** @description Inclusive lower bound on ledgerClosedAt */
@@ -868,6 +878,8 @@ export interface paths {
                                 fromAddress: string | null;
                                 /** @example GABCDEFGHIJKLMNOPQRSTUVWXYZ */
                                 toAddress: string | null;
+                                fromMuxedId?: string | null;
+                                toMuxedId?: string | null;
                                 amount: string;
                                 displayAmount: string;
                                 ledger: number;
@@ -958,6 +970,10 @@ export interface paths {
                     /** @description Token contract ID to filter by */
                     contractId?: string | null;
                     token?: string;
+                    /** @description CAP-84 uint64 sender muxed contract ID to filter by */
+                    fromMuxedId?: string | null;
+                    /** @description CAP-84 uint64 muxed contract ID to filter by */
+                    toMuxedId?: string | null;
                     fromLedger?: number | null;
                     toLedger?: number | null;
                     /** @description Inclusive lower bound on ledgerClosedAt */
@@ -1011,6 +1027,8 @@ export interface paths {
                                 fromAddress: string | null;
                                 /** @example GABCDEFGHIJKLMNOPQRSTUVWXYZ */
                                 toAddress: string | null;
+                                fromMuxedId?: string | null;
+                                toMuxedId?: string | null;
                                 amount: string;
                                 displayAmount: string;
                                 ledger: number;
@@ -1101,6 +1119,10 @@ export interface paths {
                     /** @description Token contract ID to filter by */
                     contractId?: string | null;
                     token?: string;
+                    /** @description CAP-84 uint64 sender muxed contract ID to filter by */
+                    fromMuxedId?: string | null;
+                    /** @description CAP-84 uint64 muxed contract ID to filter by */
+                    toMuxedId?: string | null;
                     fromLedger?: number | null;
                     toLedger?: number | null;
                     /** @description Inclusive lower bound on ledgerClosedAt */
@@ -1227,6 +1249,8 @@ export interface paths {
                                 fromAddress: string | null;
                                 /** @example GABCDEFGHIJKLMNOPQRSTUVWXYZ */
                                 toAddress: string | null;
+                                fromMuxedId?: string | null;
+                                toMuxedId?: string | null;
                                 amount: string;
                                 displayAmount: string;
                                 ledger: number;
@@ -1663,6 +1687,10 @@ export interface paths {
                     /** @description Token contract ID to filter by */
                     contractId?: string | null;
                     token?: string;
+                    /** @description CAP-84 uint64 sender muxed contract ID to filter by */
+                    fromMuxedId?: string | null;
+                    /** @description CAP-84 uint64 muxed contract ID to filter by */
+                    toMuxedId?: string | null;
                     fromLedger?: number | null;
                     toLedger?: number | null;
                     /** @description Inclusive lower bound on ledgerClosedAt */
@@ -1716,6 +1744,8 @@ export interface paths {
                                 fromAddress: string | null;
                                 /** @example GABCDEFGHIJKLMNOPQRSTUVWXYZ */
                                 toAddress: string | null;
+                                fromMuxedId?: string | null;
+                                toMuxedId?: string | null;
                                 amount: string;
                                 displayAmount: string;
                                 ledger: number;

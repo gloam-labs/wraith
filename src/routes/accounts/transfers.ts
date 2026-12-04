@@ -59,7 +59,7 @@ export function createAccountsTransfersRouter(): Router {
       try {
         const parsed = parseOr400(transferQuerySchema, { ...req.params, ...req.query }, res);
         if (!parsed) return;
-        const { address, contractId, fromLedger, toLedger, fromDate, toDate, eventType, limit, offset, token, cursor, $filter, $select } = parsed as {
+        const { address, contractId, fromLedger, toLedger, fromDate, toDate, eventType, limit, offset, token, fromMuxedId, toMuxedId, cursor, $filter, $select } = parsed as {
           address: string;
           contractId?: string;
           fromLedger?: number;
@@ -70,6 +70,8 @@ export function createAccountsTransfersRouter(): Router {
           limit: number;
           offset: number;
           token?: string;
+          fromMuxedId?: string;
+          toMuxedId?: string;
           cursor?: string;
           $filter?: string;
           $select?: string[];
@@ -82,6 +84,8 @@ export function createAccountsTransfersRouter(): Router {
           address,
           contractId,
           token,
+          fromMuxedId,
+          toMuxedId,
           filter: $filter,
           select: $select as string[] | undefined,
           cursor,
