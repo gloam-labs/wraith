@@ -6271,6 +6271,552 @@
         }
       }
     },
+    "/ops/push": {
+      "post": {
+        "summary": "Send push messages (admin)",
+        "description": "Internal endpoint. Not part of the public data API: operator push-sending surface, gated behind OPS_TOKEN. Answers 503 `not_configured` when OPS_TOKEN is unset on the deployment.",
+        "x-internal": true,
+        "responses": {
+          "202": {
+            "description": "Queued"
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable message, for display."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.",
+                      "example": "invalid_request"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable message, for display."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.",
+                      "example": "invalid_request"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable message, for display."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.",
+                      "example": "invalid_request"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable message, for display."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.",
+                      "example": "invalid_request"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Ops endpoints are not configured on this deployment (OPS_TOKEN is unset)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable message, for display."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.",
+                      "example": "invalid_request"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ops/push/tokens": {
+      "post": {
+        "summary": "Register a push token (admin)",
+        "description": "Internal endpoint. Not part of the public data API: operator push-sending surface, gated behind OPS_TOKEN. Answers 503 `not_configured` when OPS_TOKEN is unset on the deployment. The raw device token is hashed with SHA-256 before storage and is never persisted or echoed back.",
+        "x-internal": true,
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Raw Expo push token (for example `ExponentPushToken[...]`). Hashed with SHA-256 before storage; never persisted or returned.",
+                    "example": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]"
+                  },
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "Optional human-readable label for ops audit (a user id, tenant or device nickname).",
+                    "example": "user-42"
+                  }
+                },
+                "required": [
+                  "token"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Registered (or re-activated)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable message, for display."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.",
+                      "example": "invalid_request"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable message, for display."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.",
+                      "example": "invalid_request"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Ops endpoints are not configured on this deployment (OPS_TOKEN is unset)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable message, for display."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.",
+                      "example": "invalid_request"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ops/push/tickets": {
+      "get": {
+        "summary": "List push tickets (admin audit)",
+        "description": "Internal endpoint. Not part of the public data API: operator push-sending surface, gated behind OPS_TOKEN. Answers 503 `not_configured` when OPS_TOKEN is unset on the deployment.",
+        "x-internal": true,
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable message, for display."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.",
+                      "example": "invalid_request"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable message, for display."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.",
+                      "example": "invalid_request"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable message, for display."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.",
+                      "example": "invalid_request"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable message, for display."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.",
+                      "example": "invalid_request"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Ops endpoints are not configured on this deployment (OPS_TOKEN is unset)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable message, for display."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.",
+                      "example": "invalid_request"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ops/push/tokens/{tokenhash}": {
+      "delete": {
+        "summary": "Mark a push token inactive (admin)",
+        "description": "Internal endpoint. Not part of the public data API: operator push-sending surface, gated behind OPS_TOKEN. Answers 503 `not_configured` when OPS_TOKEN is unset on the deployment.",
+        "x-internal": true,
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable message, for display."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.",
+                      "example": "invalid_request"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable message, for display."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.",
+                      "example": "invalid_request"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable message, for display."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.",
+                      "example": "invalid_request"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable message, for display."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.",
+                      "example": "invalid_request"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Ops endpoints are not configured on this deployment (OPS_TOKEN is unset)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable message, for display."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.",
+                      "example": "invalid_request"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/webhooks/linq": {
       "post": {
         "summary": "Payout webhook (provider callback)",
