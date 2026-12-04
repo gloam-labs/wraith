@@ -172,6 +172,12 @@ export const networkQuerySchema = z.preprocess(
 
 const withNetwork = { network: networkQuerySchema };
 
+export {
+  pushMessageSchema,
+  pushTokenRegistrationSchema,
+  type PushTokenRegistrationInput,
+} from "../push/schemas";
+
 export const errorResponseSchema = z.object({
   error: z.string().openapi({ description: "Human-readable message, for display." }),
   code: z.string().openapi({
