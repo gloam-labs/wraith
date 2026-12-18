@@ -31,6 +31,7 @@ jest.mock("../../indexer", () => ({
 import { queryTransfers, queryAllTransfers, queryByTxHash, querySummary, getLastIndexedLedger, prisma } from "../../db";
 import { getLatestLedger } from "../../rpc";
 import { _resetTokenCache, initTokenCache } from "../../tokenCache";
+import { escapeCSVValue } from "../../routes/transfers";
 
 // ── Typed mock helpers ────────────────────────────────────────────────────────
 const mockQueryTransfers = queryTransfers as jest.MockedFunction<typeof queryTransfers>;
@@ -838,14 +839,97 @@ describe("Transfer route handlers", () => {
       );
     });
 
-    it("enforces a 10,000 row cap for export", async () => {
-      mockQueryAllTransfers.mockResolvedValue({ total: 50000, transfers: [], hasMore: false, nextCursor: null });
+    it("paginates across multiple batches of 200 up to the 10,000 row cap", async () => {
+      const page1Transfers = Array.from({ length: 200 }, (_, i) => ({
+        ...makeTransfer({
+          id: i + 1,
+          fromAddress: BOB,
+          toAddress: ALICE,
+          contractId: CONTRACT_A,
+          amount: "1000",
+          ledgerClosedAt: new Date("2025-01-15T10:30:45Z"),
+          ledger: 1001,
+          eventType: "transfer",
+        }),
+        direction: "incoming" as const,
+      }));
 
-      await request(app).get(`/transfers/address/${ALICE}/export.csv`);
+      const page2Transfers = Array.from({ length: 50 }, (_, i) => ({
+        ...makeTransfer({
+          id: 201 + i,
+          fromAddress: BOB,
+          toAddress: ALICE,
+          contractId: CONTRACT_B,
+          amount: "2000",
+          ledgerClosedAt: new Date("2025-01-16T10:30:45Z"),
+          ledger: 1002,
+          eventType: "transfer",
+        }),
+        direction: "incoming" as const,
+      }));
 
-      expect(mockQueryAllTransfers).toHaveBeenCalledWith(
-        expect.objectContaining({ limit: 10000, offset: 0 })
+      mockQueryAllTransfers
+        .mockResolvedValueOnce({
+          total: 250,
+          transfers: page1Transfers,
+          hasMore: true,
+          nextCursor: "cursor-token-page-1",
+        })
+        .mockResolvedValueOnce({
+          total: 250,
+          transfers: page2Transfers,
+          hasMore: false,
+          nextCursor: null,
+        });
+
+      const res = await request(app).get(`/transfers/address/${ALICE}/export.csv`);
+
+      expect(res.status).toBe(200);
+      expect(mockQueryAllTransfers).toHaveBeenCalledTimes(2);
+      expect(mockQueryAllTransfers).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ limit: 200, offset: 0, includeTotal: true })
       );
+      expect(mockQueryAllTransfers).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ limit: 200, cursor: "cursor-token-page-1" })
+      );
+
+      // Verify all 250 data rows + 1 header row are in CSV
+      const lines = res.text.trim().split("\n");
+      expect(lines).toHaveLength(251);
+      expect(res.headers["x-truncated"]).toBeUndefined();
+      expect(res.headers["x-row-limit"]).toBeUndefined();
+    });
+
+    it("sets X-Truncated and X-Row-Limit headers when total exceeds 10,000", async () => {
+      mockQueryAllTransfers.mockResolvedValue({
+        total: 12500,
+        transfers: [],
+        hasMore: false,
+        nextCursor: null,
+      });
+
+      const res = await request(app).get(`/transfers/address/${ALICE}/export.csv`);
+
+      expect(res.status).toBe(200);
+      expect(res.headers["x-truncated"]).toBe("true");
+      expect(res.headers["x-row-limit"]).toBe("10000");
+    });
+
+    it("does not set X-Truncated when total is within the 10,000 limit", async () => {
+      mockQueryAllTransfers.mockResolvedValue({
+        total: 500,
+        transfers: [],
+        hasMore: false,
+        nextCursor: null,
+      });
+
+      const res = await request(app).get(`/transfers/address/${ALICE}/export.csv`);
+
+      expect(res.status).toBe(200);
+      expect(res.headers["x-truncated"]).toBeUndefined();
+      expect(res.headers["x-row-limit"]).toBeUndefined();
     });
 
     it("always uses offset=0 for CSV export", async () => {
@@ -904,6 +988,36 @@ describe("Transfer route handlers", () => {
 
       expect(res.status).toBe(200);
       expect(res.text).toContain('"CONTRACT,WITH,COMMAS"');
+    });
+
+    it("properly escapes CSV values with carriage returns (\\r)", async () => {
+      const transfers = [
+        { ...makeTransfer({
+          id: 1,
+          fromAddress: BOB,
+          toAddress: ALICE,
+          contractId: "CONTRACT\rWITH\rCARRIAGE_RETURN",
+          amount: "10000000",
+          ledgerClosedAt: new Date("2025-01-15T10:30:45Z"),
+          ledger: 1001,
+          eventType: "transfer",
+        }), direction: "incoming" as const },
+      ];
+      mockQueryAllTransfers.mockResolvedValue({ total: 1, transfers, hasMore: false, nextCursor: null });
+
+      const res = await request(app).get(`/transfers/address/${ALICE}/export.csv`);
+
+      expect(res.status).toBe(200);
+      expect(res.text).toContain('"CONTRACT\rWITH\rCARRIAGE_RETURN"');
+    });
+
+    it("escapeCSVValue properly escapes commas, quotes, newlines, and carriage returns", () => {
+      expect(escapeCSVValue("simple")).toBe("simple");
+      expect(escapeCSVValue("with,comma")).toBe('"with,comma"');
+      expect(escapeCSVValue('with"quote')).toBe('"with""quote"');
+      expect(escapeCSVValue("with\nnewline")).toBe('"with\nnewline"');
+      expect(escapeCSVValue("with\rcarriagereturn")).toBe('"with\rcarriagereturn"');
+      expect(escapeCSVValue("with\r\nboth")).toBe('"with\r\nboth"');
     });
   });
 

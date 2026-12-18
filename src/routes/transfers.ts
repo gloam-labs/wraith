@@ -24,10 +24,10 @@ const withDisplay = <T extends { amount: string; contractId?: string; displayAmo
  * Escape a value for CSV output.
  * If the value contains comma, quote, or newline, wrap in quotes and escape inner quotes.
  */
-function escapeCSVValue(value: unknown): string {
+export function escapeCSVValue(value: unknown): string {
   if (value === null || value === undefined) return "";
   const str = String(value);
-  if (str.includes(",") || str.includes('"') || str.includes("\n")) {
+  if (str.includes(",") || str.includes('"') || str.includes("\n") || str.includes("\r")) {
     return `"${str.replace(/"/g, '""')}"`;
   }
   return str;
@@ -307,9 +307,12 @@ export function createTransfersRouter(): Router {
           token?: string;
         };
 
-        // Always fetch with offset=0 and enforce a 10,000 row limit for CSV export
+        const ROW_CAP = 10000;
+        const BATCH_SIZE = 200;
         const network = requestNetwork(req);
-        const result = await queryAllTransfers({
+
+        // Fetch initial batch with includeTotal: true to detect truncation before response headers
+        const firstBatch = await queryAllTransfers({
           network,
           tokenDecimals: getCachedTokenDecimals,
           address,
@@ -320,42 +323,81 @@ export function createTransfersRouter(): Router {
           fromDate,
           toDate,
           eventTypes: eventType as string[] | undefined,
-          limit: 10000,
+          limit: BATCH_SIZE,
           offset: 0,
+          includeTotal: true,
         });
 
-        const csvLines: string[] = [];
-        csvLines.push(formatCSVRow(["date", "type", "from", "to", "amount", "token", "ledger"]));
-
-        for (const transfer of result.transfers) {
-          const t = transfer as Record<string, unknown>;
-          const displayAmount = toDisplayAmount(
-            String(t.amount ?? "0"),
-            typeof t.contractId === "string"
-              ? getCachedTokenDecimals(t.contractId, network)
-              : undefined,
-          );
-          const closedAt = t.ledgerClosedAt instanceof Date
-            ? t.ledgerClosedAt
-            : new Date(String(t.ledgerClosedAt ?? 0));
-          csvLines.push(
-            formatCSVRow([
-              closedAt.toISOString(),
-              t.eventType,
-              t.fromAddress || "",
-              t.toAddress || "",
-              displayAmount,
-              t.contractId,
-              t.ledger,
-            ])
-          );
-        }
-
-        const csvContent = csvLines.join("\n");
+        const truncated = Boolean(firstBatch.total !== undefined && firstBatch.total > ROW_CAP);
 
         res.setHeader("Content-Type", "text/csv");
         res.setHeader("Content-Disposition", `attachment; filename="transfers-${address}.csv"`);
-        res.send(csvContent);
+        res.setHeader("Transfer-Encoding", "chunked");
+        if (truncated) {
+          res.setHeader("X-Truncated", "true");
+          res.setHeader("X-Row-Limit", String(ROW_CAP));
+        }
+
+        res.write(formatCSVRow(["date", "type", "from", "to", "amount", "token", "ledger"]));
+
+        const writeBatch = (transfers: unknown[], currentCount: number): number => {
+          let written = currentCount;
+          for (const transfer of transfers) {
+            if (written >= ROW_CAP || !res.writable || res.writableEnded) break;
+            const t = transfer as Record<string, unknown>;
+            const displayAmount = toDisplayAmount(
+              String(t.amount ?? "0"),
+              typeof t.contractId === "string"
+                ? getCachedTokenDecimals(t.contractId, network)
+                : undefined,
+            );
+            const closedAt = t.ledgerClosedAt instanceof Date
+              ? t.ledgerClosedAt
+              : new Date(String(t.ledgerClosedAt ?? 0));
+            res.write(
+              "\n" +
+              formatCSVRow([
+                closedAt.toISOString(),
+                t.eventType,
+                t.fromAddress || "",
+                t.toAddress || "",
+                displayAmount,
+                t.contractId,
+                t.ledger,
+              ]),
+            );
+            written++;
+          }
+          return written;
+        };
+
+        let written = writeBatch(firstBatch.transfers, 0);
+        let hasMore = firstBatch.hasMore;
+        let nextCursor = firstBatch.nextCursor;
+
+        // Stream remaining pages in batches up to 10,000 cap
+        while (written < ROW_CAP && hasMore && nextCursor && res.writable && !res.writableEnded) {
+          const batch = await queryAllTransfers({
+            network,
+            tokenDecimals: getCachedTokenDecimals,
+            address,
+            contractId,
+            token,
+            fromLedger,
+            toLedger,
+            fromDate,
+            toDate,
+            eventTypes: eventType as string[] | undefined,
+            limit: BATCH_SIZE,
+            cursor: nextCursor,
+          });
+          written = writeBatch(batch.transfers, written);
+          hasMore = batch.hasMore;
+          nextCursor = batch.nextCursor;
+          if (!batch.transfers || batch.transfers.length === 0) break;
+        }
+
+        res.end();
       } catch (err) {
         next(err);
       }
