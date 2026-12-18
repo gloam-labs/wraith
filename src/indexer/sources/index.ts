@@ -1,7 +1,11 @@
 import type { RawEvent } from "../../rpc";
 import { createHorizonSource, type FetchLike, type HorizonSourceConfig } from "./horizon";
 import { createRpcSource, type EventSource } from "./rpc";
-import type { Network } from "../../network";
+import { currentNetwork, type Network } from "../../network";
+import { indexerActiveSource } from "../../metrics";
+
+export const FAILURE_THRESHOLD = 3;
+export const PRIMARY_COOLDOWN_MS = 60_000;
 
 export type SourceSwitcherConfig = {
   horizonUrl?: string;
@@ -9,6 +13,8 @@ export type SourceSwitcherConfig = {
   fetchImpl: FetchLike;
   /** Which chain this switcher reads. Defaults to the configured network. */
   network?: Network;
+  failureThreshold?: number;
+  primaryCooldownMs?: number;
 };
 
 export interface SourceSwitcher {
@@ -27,6 +33,10 @@ function isTruthySource(source: EventSource | null): source is EventSource {
 }
 
 export function createSourceSwitcherWithConfig(config: SourceSwitcherConfig): SourceSwitcher {
+  const network = config.network ?? currentNetwork();
+  const failureThreshold = config.failureThreshold ?? FAILURE_THRESHOLD;
+  const primaryCooldownMs = config.primaryCooldownMs ?? PRIMARY_COOLDOWN_MS;
+
   const sources = [
     createRpcSource(config.network),
     config.horizonUrl
@@ -37,47 +47,75 @@ export function createSourceSwitcherWithConfig(config: SourceSwitcherConfig): So
         } satisfies HorizonSourceConfig)
       : null,
   ].filter(isTruthySource);
+
   if (sources.length === 0) {
     throw new Error("[indexer] No event sources configured.");
   }
 
-  let preferred = sources[0];
+  const primary = sources[0];
+  const fallback = sources.length > 1 ? sources[1] : undefined;
 
-  const pickHealthySource = async (): Promise<EventSource> => {
-    if (await preferred.isHealthy()) return preferred;
+  let activeSource = primary;
+  let consecutiveFailures = 0;
+  let fallbackStartedAt = 0;
 
-    for (const source of sources) {
-      if (await source.isHealthy()) {
-        preferred = source;
-        return source;
+  function recordActive(sourceName: string): void {
+    if (sourceName === "rpc") {
+      indexerActiveSource.set({ network, source: "rpc" }, 1);
+      indexerActiveSource.set({ network, source: "horizon" }, 0);
+    } else if (sourceName === "horizon") {
+      indexerActiveSource.set({ network, source: "rpc" }, 0);
+      indexerActiveSource.set({ network, source: "horizon" }, 1);
+    }
+  }
+
+  // Record initial metric state on creation
+  recordActive(activeSource.name);
+
+  async function execute<T>(op: (source: EventSource) => Promise<T>): Promise<T> {
+    // After cooldown, try primary source again and switch back when it answers
+    if (activeSource !== primary && Date.now() - fallbackStartedAt >= primaryCooldownMs) {
+      try {
+        const result = await op(primary);
+        consecutiveFailures = 0;
+        activeSource = primary;
+        recordActive(primary.name);
+        return result;
+      } catch {
+        fallbackStartedAt = Date.now();
+        return await op(activeSource);
       }
     }
 
-    throw new Error("[indexer] No healthy indexing source available.");
-  };
+    try {
+      const result = await op(activeSource);
+      if (activeSource === primary) {
+        consecutiveFailures = 0;
+      }
+      return result;
+    } catch (error) {
+      if (activeSource === primary) {
+        consecutiveFailures++;
+        if (consecutiveFailures >= failureThreshold && fallback) {
+          activeSource = fallback;
+          fallbackStartedAt = Date.now();
+          recordActive(fallback.name);
+          return await op(fallback);
+        }
+      }
+      throw error;
+    }
+  }
 
   return {
     async getLatestLedger() {
-      return (await pickHealthySource()).getLatestLedger();
+      return execute((source) => source.getLatestLedger());
     },
     async fetchEvents(startLedger, endLedger, contractIds, limit) {
-      const source = await pickHealthySource();
-      try {
-        return await source.fetchEvents(startLedger, endLedger, contractIds, limit);
-      } catch (error) {
-        for (const fallback of sources) {
-          if (fallback.name === source.name) continue;
-          if (!(await fallback.isHealthy())) continue;
-
-          preferred = fallback;
-          return fallback.fetchEvents(startLedger, endLedger, contractIds, limit);
-        }
-
-        throw error;
-      }
+      return execute((source) => source.fetchEvents(startLedger, endLedger, contractIds, limit));
     },
     async getActiveSourceName() {
-      return (await pickHealthySource()).name;
+      return activeSource.name;
     },
   };
 }

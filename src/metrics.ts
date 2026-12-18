@@ -242,6 +242,18 @@ export const ledgersIndexedTotal = new Counter({
 });
 
 /**
+ * Which event indexing source is currently active, per network.
+ *
+ * Emits 1 when active and 0 when inactive. Allowed values for source are "rpc" and "horizon".
+ */
+export const indexerActiveSource = new Gauge({
+  name: "indexer_active_source",
+  help: "Which event indexing source is currently active, per network and source",
+  labelNames: ["network", "source"] as const,
+  registers: [registry],
+});
+
+/**
  * Rows written by the indexer, split by record type.
  *
  * `type` separates fungible transfers, NFT transfers, liquidity-pool share
