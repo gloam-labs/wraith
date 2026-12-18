@@ -134,44 +134,54 @@ describe("per-network watch lists", () => {
   });
 
   it("watches only the named NFT contracts on mainnet, with no SAC added", () => {
-    process.env.NFT_CONTRACT_IDS_MAINNET = "CNAMES,CVEILIANS";
-    expect(resolveWatchedContractIds("mainnet")).toEqual(["CNAMES", "CVEILIANS"]);
+    const cNames = StrKey.encodeContract(Buffer.alloc(32, 1));
+    const cVeilians = StrKey.encodeContract(Buffer.alloc(32, 2));
+    process.env.NFT_CONTRACT_IDS_MAINNET = `${cNames},${cVeilians}`;
+    expect(resolveWatchedContractIds("mainnet")).toEqual([cNames, cVeilians]);
     expect(resolveWatchedContractIds("mainnet")).not.toContain(DEFAULT_XLM_SAC_MAINNET);
   });
 
   it("prefers the per-network env var over the shared one", () => {
-    process.env.SAC_CONTRACT_IDS = "CSHARED";
-    process.env.SAC_CONTRACT_IDS_MAINNET = "CMAIN1,CMAIN2";
+    const cShared = StrKey.encodeContract(Buffer.alloc(32, 3));
+    const cMain1 = StrKey.encodeContract(Buffer.alloc(32, 4));
+    const cMain2 = StrKey.encodeContract(Buffer.alloc(32, 5));
+    process.env.SAC_CONTRACT_IDS = cShared;
+    process.env.SAC_CONTRACT_IDS_MAINNET = `${cMain1},${cMain2}`;
 
-    expect(resolveSacContractIds("mainnet")).toEqual(["CMAIN1", "CMAIN2"]);
+    expect(resolveSacContractIds("mainnet")).toEqual([cMain1, cMain2]);
     // testnet has no override, so it still sees the shared value
-    expect(resolveSacContractIds("testnet")).toEqual(["CSHARED"]);
+    expect(resolveSacContractIds("testnet")).toEqual([cShared]);
   });
 
   it("still honours the legacy CONTRACT_IDS alias", () => {
-    process.env.CONTRACT_IDS = "CLEGACY";
-    expect(resolveSacContractIds("testnet")).toEqual(["CLEGACY"]);
+    const cLegacy = StrKey.encodeContract(Buffer.alloc(32, 6));
+    process.env.CONTRACT_IDS = cLegacy;
+    expect(resolveSacContractIds("testnet")).toEqual([cLegacy]);
   });
 
   it("resolves NFT watch lists per network", () => {
-    process.env.NFT_CONTRACT_IDS = "CNFT_SHARED";
-    process.env.NFT_CONTRACT_IDS_TESTNET = "CNFT_T";
+    const cNftShared = StrKey.encodeContract(Buffer.alloc(32, 7));
+    const cNftT = StrKey.encodeContract(Buffer.alloc(32, 8));
+    process.env.NFT_CONTRACT_IDS = cNftShared;
+    process.env.NFT_CONTRACT_IDS_TESTNET = cNftT;
 
-    expect(resolveNftContractIds("testnet")).toEqual(["CNFT_T"]);
-    expect(resolveNftContractIds("mainnet")).toEqual(["CNFT_SHARED"]);
+    expect(resolveNftContractIds("testnet")).toEqual([cNftT]);
+    expect(resolveNftContractIds("mainnet")).toEqual([cNftShared]);
   });
 
   it("treats an empty per-network var as unset, not as an empty watch list", () => {
     // .env.example declares SAC_CONTRACT_IDS_TESTNET= / NFT_CONTRACT_IDS_TESTNET=
     // as blank placeholders (#174). Anyone who copies it and fills in only the
     // shared var would otherwise get an empty list for every network.
-    process.env.SAC_CONTRACT_IDS = "CSHARED";
+    const cShared = StrKey.encodeContract(Buffer.alloc(32, 3));
+    const cNftShared = StrKey.encodeContract(Buffer.alloc(32, 7));
+    process.env.SAC_CONTRACT_IDS = cShared;
     process.env.SAC_CONTRACT_IDS_TESTNET = "";
-    process.env.NFT_CONTRACT_IDS = "CNFT_SHARED";
+    process.env.NFT_CONTRACT_IDS = cNftShared;
     process.env.NFT_CONTRACT_IDS_TESTNET = "";
 
-    expect(resolveSacContractIds("testnet")).toEqual(["CSHARED"]);
-    expect(resolveNftContractIds("testnet")).toEqual(["CNFT_SHARED"]);
+    expect(resolveSacContractIds("testnet")).toEqual([cShared]);
+    expect(resolveNftContractIds("testnet")).toEqual([cNftShared]);
   });
 
   it("includes configured LP pools in the RPC watch list and passes them to fetchEvents (#443)", async () => {
@@ -325,8 +335,9 @@ describe("loop state isolation", () => {
   });
 
   it("starts mainnet once it has an RPC and a named contract", () => {
+    const cNames = StrKey.encodeContract(Buffer.alloc(32, 1));
     process.env.SOROBAN_RPC_URL_MAINNET = "https://mainnet.example.invalid";
-    process.env.NFT_CONTRACT_IDS_MAINNET = "CNAMES";
+    process.env.NFT_CONTRACT_IDS_MAINNET = cNames;
 
     expect(planNetworks(["testnet", "mainnet"])).toEqual(["testnet", "mainnet"]);
   });
