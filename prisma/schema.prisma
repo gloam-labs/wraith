@@ -366,6 +366,10 @@ model ContractTombstone {
   // (detectedLedger > liveUntilLedger).
   detectedLedger Int
 
+  // The ledger at which the contract was observed live again after being tombstoned.
+  // Null while the contract remains expired/evicted.
+  restoredLedger Int?
+
   createdAt DateTime @default(now())
 
   // First expiry detection wins, per network; re-detection is a no-op.
