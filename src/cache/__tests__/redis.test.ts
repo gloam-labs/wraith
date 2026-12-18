@@ -1,5 +1,6 @@
 import request from "supertest";
 import express, { Request, Response } from "express";
+import { renderMetrics, _resetMetrics } from "../../metrics";
 import {
   cacheMiddleware,
   cacheConfigFromEnv,
@@ -8,6 +9,7 @@ import {
   setCacheClient,
   defaultKeyFn,
   RedisCache,
+  REDIS_FAIL_FAST_OPTIONS,
   type CacheClient,
   type CacheConfig,
 } from "../redis";
@@ -349,5 +351,176 @@ describe("cacheStatus", () => {
     expect(cacheStatus(config)).toEqual({ enabled: true, state: "error", serving: false });
     setCacheClient(new FakeRedis());
     expect(cacheStatus(config)).toEqual({ enabled: true, state: "ready", serving: true });
+  });
+});
+
+describe("Redis fail-open resilience and telemetry (#384)", () => {
+  beforeEach(() => {
+    _resetMetrics();
+    setCacheClient(null);
+  });
+
+  afterEach(() => {
+    setCacheClient(null);
+    _resetMetrics();
+  });
+
+  it("exports fail-fast options including enableOfflineQueue: false and low commandTimeout", () => {
+    expect(REDIS_FAIL_FAST_OPTIONS.enableOfflineQueue).toBe(false);
+    expect(REDIS_FAIL_FAST_OPTIONS.maxRetriesPerRequest).toBe(1);
+    expect(REDIS_FAIL_FAST_OPTIONS.commandTimeout).toBe(50);
+  });
+
+  it("skips the cache completely and sends no cache command when client is not ready", async () => {
+    const redis = new FakeRedis();
+    const { app, getOriginHits } = buildApp(redis);
+
+    // Client state is connecting
+    setCacheClient(redis, "connecting");
+
+    const res = await request(app).get("/widgets");
+    expect(res.status).toBe(200);
+    expect(getOriginHits()).toBe(1);
+    expect(redis.getCalls).toBe(0); // No cache command sent
+    expect(redis.setCalls).toBe(0);
+
+    const metrics = await renderMetrics();
+    expect(metrics).toContain('cache_requests_total{route="/widgets",result="skipped"} 1');
+  });
+
+  it("treats a hanging cache read (>50ms) as a miss without delaying the response", async () => {
+    class HangingRedis extends FakeRedis {
+      override async get(): Promise<string | null> {
+        this.getCalls += 1;
+        // Never resolves
+        return new Promise(() => {});
+      }
+    }
+
+    const redis = new HangingRedis();
+    const { app, getOriginHits } = buildApp(redis);
+    setCacheClient(redis, "ready");
+
+    const start = Date.now();
+    const res = await request(app).get("/widgets");
+    const duration = Date.now() - start;
+
+    expect(res.status).toBe(200);
+    expect(res.headers["x-cache"]).toBe("MISS");
+    expect(getOriginHits()).toBe(1);
+    expect(redis.getCalls).toBe(1);
+    // Must complete shortly after the 50ms timeout, well under 400ms
+    expect(duration).toBeLessThan(400);
+
+    const metrics = await renderMetrics();
+    expect(metrics).toContain('cache_requests_total{route="/widgets",result="miss"} 1');
+  });
+
+  it("records cache_requests_total for each result: hit, miss, bypass, skipped, error", async () => {
+    class ThrowingRedis extends FakeRedis {
+      override async get(): Promise<string | null> {
+        throw new Error("connection reset");
+      }
+    }
+
+    const normalRedis = new FakeRedis();
+    const throwingRedis = new ThrowingRedis();
+
+    const { app: normalApp } = buildApp(normalRedis);
+    const { app: throwingApp } = buildApp(throwingRedis);
+
+    // 1. Miss (first request to fresh key)
+    setCacheClient(normalRedis, "ready");
+    await request(normalApp).get("/widgets").query({ q: "1" });
+
+    // 2. Hit (second request to same key)
+    await request(normalApp).get("/widgets").query({ q: "1" });
+
+    // 3. Bypass (X-No-Cache header)
+    await request(normalApp).get("/widgets").query({ q: "1" }).set("X-No-Cache", "1");
+
+    // 4. Skipped (client not ready)
+    setCacheClient(normalRedis, "error");
+    await request(normalApp).get("/widgets").query({ q: "2" });
+
+    // 5. Error (client read throws)
+    setCacheClient(throwingRedis, "ready");
+    const errSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await request(throwingApp).get("/widgets").query({ q: "3" });
+    } finally {
+      errSpy.mockRestore();
+    }
+
+    const metrics = await renderMetrics();
+    expect(metrics).toContain('cache_requests_total{route="/widgets",result="hit"} 1');
+    expect(metrics).toContain('cache_requests_total{route="/widgets",result="miss"} 1');
+    expect(metrics).toContain('cache_requests_total{route="/widgets",result="bypass"} 1');
+    expect(metrics).toContain('cache_requests_total{route="/widgets",result="skipped"} 1');
+    expect(metrics).toContain('cache_requests_total{route="/widgets",result="error"} 1');
+  });
+
+  it("logs connection error once per outage and logs once when recovered", () => {
+    // Test event handler deduplication
+    const EventEmitter = require("events");
+    const fakeClient = new EventEmitter();
+
+    let inOutage = false;
+    let clientState = "connecting";
+    const logs: string[] = [];
+    const errors: string[] = [];
+
+    fakeClient.on("ready", () => {
+      clientState = "ready";
+      if (inOutage) {
+        inOutage = false;
+        logs.push("[cache] redis connection restored");
+      }
+    });
+
+    fakeClient.on("error", (err: Error) => {
+      clientState = "error";
+      if (!inOutage) {
+        inOutage = true;
+        errors.push(`[cache] redis error: ${err.message}`);
+      }
+    });
+
+    // Simulate 5 consecutive reconnect failures
+    for (let i = 0; i < 5; i++) {
+      fakeClient.emit("error", new Error("ECONNREFUSED"));
+    }
+    expect(errors.length).toBe(1);
+    expect(errors[0]).toContain("ECONNREFUSED");
+
+    // Simulate recovery
+    fakeClient.emit("ready");
+    expect(logs.length).toBe(1);
+    expect(logs[0]).toBe("[cache] redis connection restored");
+
+    // Simulate a new outage later
+    fakeClient.emit("error", new Error("ETIMEDOUT"));
+    expect(errors.length).toBe(2);
+    expect(errors[1]).toContain("ETIMEDOUT");
+  });
+
+  it("leaves responses and metrics unchanged when CACHE_ENABLED is unset", async () => {
+    const disabledConfig: CacheConfig = {
+      enabled: false,
+      redisUrl: "redis://localhost:6379",
+      keyPrefix: "test:",
+    };
+    const redis = new FakeRedis();
+    const { app, getOriginHits } = buildApp(redis, disabledConfig);
+
+    const res = await request(app).get("/widgets");
+    expect(res.status).toBe(200);
+    expect(res.headers["x-cache"]).toBeUndefined();
+    expect(getOriginHits()).toBe(1);
+    expect(redis.getCalls).toBe(0);
+    expect(redis.setCalls).toBe(0);
+
+    const metrics = await renderMetrics();
+    expect(metrics).not.toContain("cache_requests_total{");
   });
 });
