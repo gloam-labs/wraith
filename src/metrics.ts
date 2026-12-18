@@ -511,6 +511,19 @@ export const lastIndexedLedger = new Gauge({
 });
 
 /**
+ * Distance in ledgers by which the saved cursor exceeds the chain tip, per network.
+ *
+ * Zero in normal running. Positive when the cursor is ahead of the RPC tip (e.g. after
+ * a testnet reset or when pointed at the wrong network).
+ */
+export const indexerCursorAheadLedgers = new Gauge({
+  name: "indexer_cursor_ahead_ledgers",
+  help: "Distance in ledgers by which the saved cursor exceeds the chain tip (zero in normal running)",
+  labelNames: ["network"] as const,
+  registers: [registry],
+});
+
+/**
  * Wall-clock duration of instrumented database operations.
  *
  * Buckets run from 5ms to 10s: below 5ms nothing here is worth alerting on,

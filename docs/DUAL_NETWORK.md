@@ -79,3 +79,47 @@ Dependencies: **#159 → #161** and #160 before #161.
   Wraith is an indexer, the DB is also re-derivable by re-indexing from chain.
   Requires `DATABASE_URL_TESTNET` / `DATABASE_URL_MAINNET` backup secrets, one
   per network's database.
+
+## Runbook: Testnet resets and cursor ahead of tip
+
+### Recognizing the state
+
+The Stellar test network is periodically wiped and restarted from ledger 1. When this occurs, or if an RPC URL is accidentally configured with a different network/chain, Wraith's saved cursor (`IndexerState.lastIndexedLedger`) remains at the high sequence number from the pre-reset chain.
+
+In this condition:
+- The indexer polling loop (`startIndexer` in `src/indexer.ts`) detects that `currentLedger` is millions of ledgers ahead of the new tip.
+- It enters a sleep cycle without indexing and emits an error via `logger` (`event: "indexer.cursor_ahead"`), throttled to repeat at most every 5 minutes with the network, saved cursor, and RPC tip.
+- The Prometheus gauge `indexer_cursor_ahead_ledgers{network="testnet"}` reports the positive distance (`currentLedger - tip`). In normal running, this gauge is `0`.
+- The readiness probe (`GET /readyz`) computes `lag = latest - lastIndexed < 0`. Because negative lag indicates an invalid cursor rather than being caught up, `checks.indexerCaughtUp` reports `false`.
+
+### Operator remediation steps
+
+The indexer **deliberately does not adjust its cursor automatically** upon detecting this state. Moving the cursor backward automatically would mix events from the new chain with rows from the old chain under the same network partition, and deleting rows autonomously is unsafe.
+
+1. **Confirm the reset:**
+   Query the testnet RPC endpoint directly to observe the low tip sequence:
+   ```bash
+   curl -s https://soroban-testnet.stellar.org -X POST -H "Content-Type: application/json" \
+     -d '{"jsonrpc":"2.0","id":1,"method":"getLatestLedger"}'
+   ```
+   Compare this against `lastIndexedLedger` reported by `GET /status`.
+
+2. **Evaluate `rollbackToLedger`:**
+   `rollbackToLedger(targetLedger, 'testnet')` in `src/db.ts` deletes rows above `targetLedger` from event tables (`TokenTransfer`, `NftTransfer`, `HostFnLog`, and `LpShareTransfer`) and rewinds `IndexerState.lastIndexedLedger`.
+
+   **Limitations of `rollbackToLedger`:** It does **not** touch `AccountSummary` or cached token metadata. Because a testnet wipe invalidates all historical balances, contract deployments, and account summaries, rolling back event tables alone leaves stale cumulative account balances intact.
+
+3. **Recommended recovery for testnet wipes:**
+   For a complete testnet wipe, purge testnet state completely:
+   - Stop the Wraith service.
+   - Truncate or delete testnet rows across models:
+     ```sql
+     DELETE FROM "TokenTransfer" WHERE network = 'testnet';
+     DELETE FROM "NftTransfer" WHERE network = 'testnet';
+     DELETE FROM "HostFnLog" WHERE network = 'testnet';
+     DELETE FROM "LpShareTransfer" WHERE network = 'testnet';
+     DELETE FROM "AccountSummary" WHERE network = 'testnet';
+     DELETE FROM "IndexerState" WHERE network = 'testnet';
+     ```
+   - Restart the service. With no prior `IndexerState` row, it will cleanly start indexing near the new tip (or from `START_LEDGER_TESTNET=1` if full history from genesis is required).
+

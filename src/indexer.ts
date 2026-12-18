@@ -11,7 +11,8 @@ import { processEventBatch, batchTotal } from "./indexer/batch";
 import { tombstoneExpiredContracts } from "./indexer/tombstones";
 import { createSourceSwitcherWithConfig, type SourceSwitcher } from "./indexer/sources";
 import { currentNetwork, enabledNetworks, resolveNetwork, type Network } from "./network";
-import { ledgersIndexedTotal, lastIndexedLedger } from "./metrics";
+import { ledgersIndexedTotal, lastIndexedLedger, indexerCursorAheadLedgers } from "./metrics";
+import { logger } from "./logger";
 
 // ─── NFT Contract IDs ─────────────────────────────────────────────────────────
 /**
@@ -215,6 +216,10 @@ export type LoopState = {
    * no live loop behind.
    */
   stopped: boolean;
+  /**
+   * Last time (epoch ms) an error was logged about cursor exceeding chain tip.
+   */
+  lastCursorAheadLoggedAt?: number;
 };
 
 const loops = new Map<Network, LoopState>();
@@ -588,6 +593,29 @@ export async function ingestWindow(
   return pollOnce(loop, fromLedger, toLedger);
 }
 
+/** Tolerance margin in ledgers above the tip before a cursor is considered "ahead". */
+export const CURSOR_AHEAD_MARGIN_LEDGERS = 10;
+
+/** Minimum interval between repeated error logs for a cursor ahead of the tip. */
+export const CURSOR_AHEAD_LOG_INTERVAL_MS = 5 * 60 * 1000;
+
+/**
+ * Returns true when the indexer cursor is ahead of the chain tip by more than
+ * a small tolerance margin.
+ *
+ * A cursor within a few ledgers of the tip is normal operation: two RPC nodes
+ * can disagree briefly on the current tip, and the polling loop stays TIP_LAG
+ * behind. A cursor dozens or millions of ledgers ahead indicates a network reset
+ * (e.g. Stellar testnet wipe) or an RPC pointed at the wrong network.
+ */
+export function isCursorAhead(
+  cursor: number,
+  tip: number,
+  margin = CURSOR_AHEAD_MARGIN_LEDGERS
+): boolean {
+  return cursor - tip > margin;
+}
+
 // ─── Main loop ────────────────────────────────────────────────────────────────
 /**
  * Run one indexer loop for one network.
@@ -672,6 +700,27 @@ export async function startIndexer(network?: Network): Promise<void> {
     try {
       const tip = await withRetry(() => loop.sourceSwitcher.getLatestLedger());
       const target = tip - TIP_LAG;
+
+      if (isCursorAhead(currentLedger, tip)) {
+        const aheadBy = currentLedger - tip;
+        indexerCursorAheadLedgers.labels(net).set(aheadBy);
+        const now = Date.now();
+        if (
+          !loop.lastCursorAheadLoggedAt ||
+          now - loop.lastCursorAheadLoggedAt >= CURSOR_AHEAD_LOG_INTERVAL_MS
+        ) {
+          loop.lastCursorAheadLoggedAt = now;
+          logger.error("indexer.cursor_ahead", {
+            network: net,
+            cursor: currentLedger,
+            tip,
+            aheadBy,
+            message: `Indexer cursor (${currentLedger}) is ${aheadBy} ledgers ahead of chain tip (${tip}) on ${net}. Possible testnet reset or wrong RPC network. Operator intervention required.`,
+          });
+        }
+      } else {
+        indexerCursorAheadLedgers.labels(net).set(0);
+      }
 
       if (currentLedger >= target) {
         // We're caught up — wait one poll interval
