@@ -188,8 +188,7 @@ export function startDataRetentionJob(options?: {
   timeBudgetMs?: number;
   pauseMs?: number;
 }): DataRetentionJobHandle {
-  const rawInterval =
-    process.env.DATA_RETENTION_INTERVAL_MS ?? process.env.RETENTION_INTERVAL_MS;
+  const rawInterval = process.env.DATA_RETENTION_INTERVAL_MS;
   const intervalMs =
     options?.intervalMs ??
     (rawInterval ? parseInt(rawInterval, 10) : DEFAULT_DATA_RETENTION_INTERVAL_MS);
