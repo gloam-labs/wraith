@@ -181,4 +181,167 @@ describe("JSON:API middleware", () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ created: true });
   });
+
+  it("transforms summary with string date window (fromDate and toDate) without throwing", async () => {
+    const app = makeApp();
+    app.get("/summary/:address", (_req: Request, res: Response) =>
+      res.json({
+        address: "GABC",
+        window: {
+          fromDate: "2026-01-01T00:00:00.000Z",
+          toDate: "2026-01-02T00:00:00.000Z",
+        },
+        tokens: [
+          { contractId: "C1", totalReceived: "500", totalSent: "100", txCount: 5 },
+        ],
+      })
+    );
+
+    const res = await request(app).get("/summary/GABC").set("Accept", "application/vnd.api+json");
+
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toContain("application/vnd.api+json");
+    expect(res.body.data).toHaveLength(1);
+    expect(res.body.data[0]).toMatchObject({
+      id: "C1",
+      type: "token-summary",
+      attributes: { contractId: "C1", totalReceived: "500", totalSent: "100", txCount: 5 },
+    });
+    expect(res.body.meta).toEqual({
+      address: "GABC",
+      window: {
+        fromDate: "2026-01-01T00:00:00.000Z",
+        toDate: "2026-01-02T00:00:00.000Z",
+      },
+    });
+  });
+
+  it("transforms account summary responses to account-summary resource type", async () => {
+    const app = makeApp();
+    app.get("/accounts/:address/summary", (_req: Request, res: Response) =>
+      res.json({
+        address: "GABC",
+        assets: [
+          {
+            contractId: "C1",
+            totalSent: "100",
+            totalReceived: "500",
+            net: "400",
+            txCount: 2,
+          },
+        ],
+      })
+    );
+
+    const res = await request(app).get("/accounts/GABC/summary").set("Accept", "application/vnd.api+json");
+
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toContain("application/vnd.api+json");
+    expect(res.body.data).toHaveLength(1);
+    expect(res.body.data[0]).toMatchObject({
+      id: "C1",
+      type: "account-summary",
+      attributes: {
+        contractId: "C1",
+        totalSent: "100",
+        totalReceived: "500",
+        net: "400",
+        txCount: 2,
+      },
+    });
+    expect(res.body.meta).toEqual({
+      address: "GABC",
+    });
+  });
+
+  it("transforms account balance responses to account-balance resource type", async () => {
+    const app = makeApp();
+    app.get("/accounts/:address/balance", (_req: Request, res: Response) =>
+      res.json({
+        address: "GABC",
+        network: "testnet",
+        balances: [
+          {
+            contractId: "C1",
+            balance: "50000000",
+            displayBalance: "5.0000000",
+          },
+          {
+            contractId: "C2",
+            balance: "100000000",
+            displayBalance: "10.0000000",
+          },
+        ],
+        derivedFromLedger: true,
+        note: "Derived by summing indexed transfers",
+      })
+    );
+
+    const res = await request(app).get("/accounts/GABC/balance").set("Accept", "application/vnd.api+json");
+
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toContain("application/vnd.api+json");
+    expect(res.body.data).toHaveLength(2);
+    expect(res.body.data[0]).toMatchObject({
+      id: "C1",
+      type: "account-balance",
+      attributes: {
+        contractId: "C1",
+        balance: "50000000",
+        displayBalance: "5.0000000",
+      },
+    });
+    expect(res.body.data[1]).toMatchObject({
+      id: "C2",
+      type: "account-balance",
+      attributes: {
+        contractId: "C2",
+        balance: "100000000",
+        displayBalance: "10.0000000",
+      },
+    });
+    expect(res.body.meta).toEqual({
+      address: "GABC",
+      network: "testnet",
+      derivedFromLedger: true,
+      note: "Derived by summing indexed transfers",
+    });
+  });
+
+  it("preserves machine-readable error code in JSON:API error format", async () => {
+    const app = makeApp();
+    app.get("/rate-error", (_req: Request, res: Response) => {
+      res.status(400);
+      res.json({ error: "Rate has expired", code: "rate_out_of_date" });
+    });
+
+    const res = await request(app).get("/rate-error").set("Accept", "application/vnd.api+json");
+
+    expect(res.status).toBe(400);
+    expect(res.headers["content-type"]).toContain("application/vnd.api+json");
+    expect(res.body.errors).toHaveLength(1);
+    expect(res.body.errors[0]).toEqual({
+      status: "400",
+      code: "rate_out_of_date",
+      title: "Error",
+      detail: "Rate has expired",
+    });
+  });
+
+  it("leaves plain JSON responses byte-for-byte unchanged for all endpoints", async () => {
+    const app = makeApp();
+    const balancePayload = {
+      address: "GABC",
+      network: "testnet",
+      balances: [{ contractId: "C1", balance: "100", displayBalance: "1.00" }],
+      derivedFromLedger: true,
+      note: "Derived note",
+    };
+    app.get("/accounts/:address/balance", (_req: Request, res: Response) => res.json(balancePayload));
+
+    const res = await request(app).get("/accounts/GABC/balance");
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(balancePayload);
+    expect(res.headers["content-type"]).toContain("application/json");
+  });
 });

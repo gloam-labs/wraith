@@ -37,19 +37,44 @@ type JsonApiError = {
   detail?: string;
 };
 
-function determineResourceType(endpoint: string, body: unknown): string | null {
+function toIsoString(val: unknown): string | null {
+  if (val === null || val === undefined) return null;
+  if (val instanceof Date) return val.toISOString();
+  if (typeof val === "string") return val;
+  return String(val);
+}
+
+function determineResourceType(endpoint: string, body?: unknown): string | null {
   if (endpoint.includes("/transfers/address/")) return "transfer";
   if (endpoint.includes("/transfers/incoming/")) return "transfer";
   if (endpoint.includes("/transfers/outgoing/")) return "transfer";
   if (endpoint.includes("/transfers/tx/")) return "transfer";
+  if (endpoint.includes("/transfers/")) return "transfer";
   if (endpoint.includes("/summary/")) return "token-summary";
-  if (endpoint.includes("/accounts/")) return "account-summary";
+  if (endpoint.includes("/accounts/") && endpoint.includes("/transfers")) return "transfer";
+  if (endpoint.includes("/accounts/") && endpoint.includes("/balance")) return "account-balance";
+  if (endpoint.includes("/accounts/") && endpoint.includes("/summary")) return "account-summary";
   if (endpoint.includes("/assets/popular")) return "popular-asset";
   if (endpoint.includes("/nfts/transfers")) return "nft-transfer";
   if (endpoint.includes("/nfts/owners/")) return "nft-owner";
   if (endpoint.includes("/status")) return "status";
   if (endpoint.includes("/healthz")) return "health";
   if (endpoint.includes("/readyz")) return "readiness";
+  if (endpoint.includes("/accounts/")) return "account-summary";
+
+  if (body && typeof body === "object" && !Array.isArray(body)) {
+    const r = body as Record<string, unknown>;
+    if (r.transfers && Array.isArray(r.transfers)) return "transfer";
+    if (r.tokens && Array.isArray(r.tokens)) return "token-summary";
+    if (r.balances && Array.isArray(r.balances)) return "account-balance";
+    if (r.assets && Array.isArray(r.assets)) {
+      if ("window" in r || "by" in r) return "popular-asset";
+      if ("address" in r) return "account-summary";
+      return "popular-asset";
+    }
+    if (r.contract && r.token_id) return "nft-owner";
+  }
+
   return null;
 }
 
@@ -59,9 +84,9 @@ function toResourceId(record: Record<string, unknown>, type: string): string {
       return String((record as { eventId?: unknown }).eventId ?? record.id ?? "");
     case "token-summary":
     case "account-summary":
-      return String((record as { contractId?: unknown }).contractId ?? "");
+    case "account-balance":
     case "popular-asset":
-      return String((record as { contractId?: unknown }).contractId ?? "");
+      return String((record as { contractId?: unknown }).contractId ?? record.id ?? "");
     case "nft-transfer":
       return String((record as { eventId?: unknown }).eventId ?? record.id ?? "");
     case "nft-owner":
@@ -107,16 +132,35 @@ function transformTransfersResponse(body: { transfers: Record<string, unknown>[]
   return { data, meta };
 }
 
-function transformSummaryResponse(body: { address: string; window: { fromDate?: Date | null; toDate?: Date | null }; tokens: Record<string, unknown>[] }, endpoint: string): { data: JsonApiResource[]; meta: Record<string, unknown> } {
+function transformSummaryResponse(body: { address: string; window?: { fromDate?: Date | string | null; toDate?: Date | string | null }; tokens: Record<string, unknown>[] }, endpoint: string): { data: JsonApiResource[]; meta: Record<string, unknown> } {
   const type = determineResourceType(endpoint, body) ?? "token-summary";
   const data = body.tokens.map((t) => recordToResource(t as Record<string, unknown>, type));
   const meta: Record<string, unknown> = {
     address: body.address,
     window: {
-      fromDate: body.window.fromDate?.toISOString() ?? null,
-      toDate: body.window.toDate?.toISOString() ?? null,
+      fromDate: toIsoString(body.window?.fromDate),
+      toDate: toIsoString(body.window?.toDate),
     },
   };
+  return { data, meta };
+}
+
+function transformAccountSummaryResponse(body: { address?: string; assets: Record<string, unknown>[] }, endpoint: string): { data: JsonApiResource[]; meta: Record<string, unknown> } {
+  const type = determineResourceType(endpoint, body) ?? "account-summary";
+  const data = body.assets.map((a) => recordToResource(a as Record<string, unknown>, type));
+  const meta: Record<string, unknown> = {};
+  if (body.address !== undefined) meta.address = body.address;
+  return { data, meta };
+}
+
+function transformBalancesResponse(body: { address?: string; network?: string; balances: Record<string, unknown>[]; derivedFromLedger?: boolean; note?: string }, endpoint: string): { data: JsonApiResource[]; meta: Record<string, unknown> } {
+  const type = determineResourceType(endpoint, body) ?? "account-balance";
+  const data = body.balances.map((b) => recordToResource(b as Record<string, unknown>, type));
+  const meta: Record<string, unknown> = {};
+  if (body.address !== undefined) meta.address = body.address;
+  if (body.network !== undefined) meta.network = body.network;
+  if (body.derivedFromLedger !== undefined) meta.derivedFromLedger = body.derivedFromLedger;
+  if (body.note !== undefined) meta.note = body.note;
   return { data, meta };
 }
 
@@ -232,30 +276,60 @@ export function transformToJsonApi(body: unknown, endpoint: string, statusCode: 
 }
 
 function transformBody(bodyRecord: Record<string, unknown>, endpoint: string, statusCode: number): JsonApiResponse {
+  if (bodyRecord.error) {
+    const errorObj: JsonApiError = {
+      status: String(statusCode),
+      title: typeof bodyRecord.title === "string" ? bodyRecord.title : "Error",
+      detail: String(bodyRecord.detail ?? bodyRecord.error),
+    };
+    const code =
+      bodyRecord.code ??
+      (typeof bodyRecord.error === "object" && bodyRecord.error !== null
+        ? (bodyRecord.error as Record<string, unknown>).code
+        : undefined);
+    if (code !== undefined) {
+      errorObj.code = String(code);
+    }
+    return {
+      errors: [errorObj],
+    };
+  }
+
+  const routeType = determineResourceType(endpoint, bodyRecord);
+
+  if (routeType === "account-balance" && bodyRecord.balances && Array.isArray(bodyRecord.balances)) {
+    return transformBalancesResponse(bodyRecord as any, endpoint) as unknown as JsonApiResponse;
+  }
+
+  if (routeType === "account-summary" && bodyRecord.assets && Array.isArray(bodyRecord.assets)) {
+    return transformAccountSummaryResponse(bodyRecord as any, endpoint) as unknown as JsonApiResponse;
+  }
+
+  if (routeType === "popular-asset" && bodyRecord.assets && Array.isArray(bodyRecord.assets)) {
+    return transformAssetsResponse(bodyRecord as any) as unknown as JsonApiResponse;
+  }
+
   if (bodyRecord.transfers && Array.isArray(bodyRecord.transfers)) {
     return transformTransfersResponse(bodyRecord as { transfers: Record<string, unknown>[]; total?: number; hasMore?: boolean; limit?: number; offset?: number; nextCursor?: string | null }, endpoint) as unknown as JsonApiResponse;
   }
 
   if (bodyRecord.tokens && Array.isArray(bodyRecord.tokens)) {
-    return transformSummaryResponse(bodyRecord as { address: string; window: { fromDate?: Date | null; toDate?: Date | null }; tokens: Record<string, unknown>[] }, endpoint) as unknown as JsonApiResponse;
+    return transformSummaryResponse(bodyRecord as { address: string; window?: { fromDate?: Date | string | null; toDate?: Date | string | null }; tokens: Record<string, unknown>[] }, endpoint) as unknown as JsonApiResponse;
+  }
+
+  if (bodyRecord.balances && Array.isArray(bodyRecord.balances)) {
+    return transformBalancesResponse(bodyRecord as any, endpoint) as unknown as JsonApiResponse;
   }
 
   if (bodyRecord.assets && Array.isArray(bodyRecord.assets)) {
+    if ("address" in bodyRecord) {
+      return transformAccountSummaryResponse(bodyRecord as any, endpoint) as unknown as JsonApiResponse;
+    }
     return transformAssetsResponse(bodyRecord as { window: string; by: string; limit: number; offset: number; total: number; assets: Record<string, unknown>[] }) as unknown as JsonApiResponse;
   }
 
   if (bodyRecord.contract && bodyRecord.token_id) {
     return transformNftOwnerResponse(bodyRecord as { contract: string; token_id: string; owner?: string; metadata?: { name: string | null; tokenUri: string | null } | null }) as unknown as JsonApiResponse;
-  }
-
-  if (bodyRecord.error) {
-    return {
-      errors: [{
-        status: String(statusCode),
-        title: "Error",
-        detail: String(bodyRecord.error),
-      }],
-    };
   }
 
   return transformSimpleResponse(bodyRecord, endpoint) as unknown as JsonApiResponse;

@@ -122,6 +122,54 @@ describe("JSON:API envelope — exact shapes", () => {
     expect((await request(app).get("/x")).body).toEqual({ a: 1 });
     expect((await request(app).post("/x").set("Accept", JSONAPI).send({})).body).toEqual({ a: 1 });
   });
+
+  it("wraps account-balance collection with metadata", async () => {
+    const app = makeApp();
+    app.get("/accounts/:a/balance", (_req, res) =>
+      res.json({
+        address: "G1",
+        network: "testnet",
+        balances: [{ contractId: "C1", balance: "100", displayBalance: "1" }],
+        derivedFromLedger: true,
+        note: "Note",
+      }),
+    );
+
+    const res = await request(app).get("/accounts/G1/balance").set("Accept", JSONAPI);
+
+    expect(res.body).toEqual({
+      data: [{ id: "C1", type: "account-balance", attributes: { contractId: "C1", balance: "100", displayBalance: "1" } }],
+      meta: { address: "G1", network: "testnet", derivedFromLedger: true, note: "Note" },
+    });
+  });
+
+  it("wraps account-summary collection with address in meta", async () => {
+    const app = makeApp();
+    app.get("/accounts/:a/summary", (_req, res) =>
+      res.json({
+        address: "G1",
+        assets: [{ contractId: "C1", totalSent: "10", totalReceived: "20" }],
+      }),
+    );
+
+    const res = await request(app).get("/accounts/G1/summary").set("Accept", JSONAPI);
+
+    expect(res.body).toEqual({
+      data: [{ id: "C1", type: "account-summary", attributes: { contractId: "C1", totalSent: "10", totalReceived: "20" } }],
+      meta: { address: "G1" },
+    });
+  });
+
+  it("includes code in error document when present on original error body", async () => {
+    const app = makeApp();
+    app.get("/err", (_req, res) => res.status(409).json({ error: "Outdated", code: "rate_out_of_date" }));
+
+    const res = await request(app).get("/err").set("Accept", JSONAPI);
+
+    expect(res.body).toEqual({
+      errors: [{ status: "409", code: "rate_out_of_date", title: "Error", detail: "Outdated" }],
+    });
+  });
 });
 
 describe("JSON:API envelope — bodies already in shape, or not objects", () => {
