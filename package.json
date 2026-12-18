@@ -16,6 +16,8 @@
     "db:migrate": "prisma migrate dev",
     "db:push": "prisma db push",
     "db:seed": "ts-node scripts/seed.ts",
+    "db:seed:all": "ts-node scripts/seed-all-models.ts",
+    "db:verify:additive": "ts-node scripts/check-schema-additive.ts",
     "db:studio": "prisma studio",
     "docs": "typedoc",
     "docs:openapi": "ts-node src/openapi/build.ts",

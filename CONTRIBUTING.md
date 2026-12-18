@@ -90,7 +90,29 @@ See [README.md](README.md#environment-variables) and [.env.example](.env.example
 - **Money rules.** Never use floating point for amounts. Match provider statuses exactly, never by substring (for example, `refund_pending` contains `refund`). Keep `GET /ngn/onramp/rate` open because installed mobile apps call it; only order creation is gated.
 - **Addresses and IDs.** Never shorten or invent a Stellar `G…` address, `C…` contract ID, or hash in code, tests, or docs. Copy full real values or validate with `StrKey.isValidContract` / `StrKey.isValidEd25519PublicKey`.
 - **Environment variables and Docker Compose.** Every key in `.env.example` must also be declared in `docker-compose.yml` (enforced by `src/__tests__/dockerCompose.test.ts` and `src/__tests__/envValidation.test.ts`).
-- **Additive database schema changes.** The service runs `prisma db push` on startup. Any change to `prisma/schema.prisma` must be additive (new tables or nullable/defaulted columns — never drop, rename, or narrow columns in place).
+- **Additive database schema changes.** The service converges its database schema at startup via `prisma db push` without `--accept-data-loss` to protect production offramp and ledger records. Any change to `prisma/schema.prisma` must be 100% additive:
+  - **Permitted (Additive):**
+    - Adding new models or tables.
+    - Adding nullable optional fields (`Field?`).
+    - Adding new non-null fields with a safe default value (`@default(...)`).
+    - Adding new indexes or unique constraints (CI and `src/schemaGuard.ts` safely handle unique constraint consent when all warnings are added constraints).
+  - **Prohibited (Destructive / Data-Loss):**
+    - Dropping an existing model or column.
+    - Renaming an existing model or column in-place.
+    - Narrowing a column type (e.g., `String` to `Int` or `DateTime` to `String`).
+    - Adding a non-nullable required field without a `@default(...)` on a populated table.
+  - **The Expand-Contract Pattern:**
+    When you must rename, drop, or change the type of an existing column, perform the change across multiple releases:
+    1. **Expand (PR 1):** Add the new column as optional or with a default value. Update application code to write to both the old and new columns, but read from the old column.
+    2. **Backfill:** Run an out-of-band data migration backfilling historical records from the old column to the new column.
+    3. **Switch (PR 2):** Update application code to read from the new column and continue writing to both.
+    4. **Contract (PR 3):** Stop writing to the old column and remove it from `schema.prisma`.
+  - **Verification:**
+    CI enforces this via the `schema-guard` workflow whenever `prisma/schema.prisma` is modified, testing the PR schema against a populated PostgreSQL database with mock data across all models. You can also test locally:
+    ```bash
+    npm run db:seed:all       # Seeds synthetic data across all Prisma models
+    npm run db:verify:additive # Verifies schema push without data loss
+    ```
 - **Never stop the whole service for an optional dependency.** Startup may only fail for the database (`src/validateEnv.ts`). A missing network RPC, Redis, the Discord bot, or the naira provider degrades only that feature.
 
 ## Testing
