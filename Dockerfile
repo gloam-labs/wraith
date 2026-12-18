@@ -1,4 +1,4 @@
-# ── Stage 1: Install all deps + build TypeScript ─────────────────────────────
+# ─── Stage 1: Install all deps + build TypeScript ────────────────────────────
 FROM node:20-alpine AS builder
 
 # Prisma's engines need OpenSSL on Alpine (musl); without it engine loading
@@ -13,18 +13,22 @@ RUN npm run db:generate
 COPY . .
 RUN npm run build
 
-# ── Stage 2: Production-only image ────────────────────────────────────────────
+# ─── Stage 2: Production-only image ──────────────────────────────────────────
 FROM node:20-alpine AS runner
 
 # OpenSSL for the Prisma query/schema engines at runtime (see builder stage).
 RUN apk add --no-cache openssl
 
+ENV NODE_ENV=production
+ENV PORT=3000
+
 WORKDIR /app
 
 # The app runs Prisma schema sync on startup, so the runtime image needs the
 # Prisma CLI available without downloading it via npx at container boot.
+# Prisma is in dependencies so --omit=dev keeps it while omitting all test and dev tooling.
 COPY package*.json ./
-RUN npm ci
+RUN npm ci --omit=dev
 
 # Copy built output + Prisma schema from builder
 COPY --from=builder /app/dist ./dist
@@ -40,5 +44,13 @@ COPY --from=builder /app/persisted-queries.json ./persisted-queries.json
 # above installs @prisma/client but not the generated client, so the app crashed
 # on boot with "@prisma/client did not initialize yet".
 RUN npm run db:generate
+
+# Set ownership to non-root node user and switch execution context to node
+RUN chown -R node:node /app
+USER node
+
+# Healthcheck against the liveness probe endpoint
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD wget --no-verbose --tries=1 --spider http://localhost:${PORT:-3000}/healthz || exit 1
 
 CMD ["node", "dist/index.js"]
