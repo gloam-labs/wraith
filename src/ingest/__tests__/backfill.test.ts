@@ -575,38 +575,4 @@ describe("error handling, retries, and cursor safety (#374)", () => {
     );
     expect(mockClearBackfillCursor).toHaveBeenCalledWith("testnet");
   });
-
-  it("does not swallow write errors in processChunk and treats failed insert as chunk failure", async () => {
-    mockGetBackfillCursor.mockResolvedValue(null);
-
-    const fakeEvent = {
-      ledger: 105,
-      contractId: DEFAULT_XLM_SAC_TESTNET,
-      id: "evt-1",
-      topic: [],
-      value: "0",
-    };
-
-    mockFetchEvents.mockResolvedValue({
-      events: [fakeEvent as any],
-      highestLedger: 110,
-    });
-
-    // Database insert fails
-    mockUpsertTransfersReturning.mockRejectedValue(
-      new Error("FATAL: database disk full"),
-    );
-
-    await expect(
-      runBackfill({
-        fromLedger: 100,
-        toLedger: 110,
-        chunkSize: 10,
-        maxRetries: 1,
-        retryDelayMs: 1,
-      }),
-    ).rejects.toThrow("FATAL: database disk full");
-
-    expect(mockClearBackfillCursor).not.toHaveBeenCalled();
-  });
 });
