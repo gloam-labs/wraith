@@ -313,6 +313,19 @@ export const ledgersSkippedTotal = new Counter({
 });
 
 /**
+ * Ledgers skipped when the indexer start position was clamped by the RPC look-back limit.
+ *
+ * Recorded on start-up when the requested start ledger (from DB cursor or START_LEDGER)
+ * is older than the safe RPC look-back window (tip - lookback).
+ */
+export const ledgersGapTotal = new Counter({
+  name: "ledgers_gap_total",
+  help: "Ledgers skipped when the indexer start position was clamped by RPC look-back limit, per network",
+  labelNames: ["network"] as const,
+  registers: [registry],
+});
+
+/**
  * Events dropped by the decoder, by network and reason.
  *
  * `reason` distinguishes the three drop sites:
@@ -587,6 +600,16 @@ export function recordRpcError(outcome: "retry" | "exhausted"): void {
  */
 export function recordSkippedLedger(network: Network): void {
   ledgersSkippedTotal.inc({ network });
+}
+
+/**
+ * Record ledgers skipped because the indexer's start position was clamped
+ * forward by the RPC look-back limit.
+ */
+export function recordLedgersGap(network: Network, count: number): void {
+  if (count > 0) {
+    ledgersGapTotal.inc({ network }, count);
+  }
 }
 
 /**

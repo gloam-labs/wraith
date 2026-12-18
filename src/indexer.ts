@@ -11,7 +11,8 @@ import { processEventBatch, batchTotal } from "./indexer/batch";
 import { tombstoneExpiredContracts } from "./indexer/tombstones";
 import { createSourceSwitcherWithConfig, type SourceSwitcher } from "./indexer/sources";
 import { currentNetwork, enabledNetworks, resolveNetwork, type Network } from "./network";
-import { ledgersIndexedTotal, lastIndexedLedger } from "./metrics";
+import { ledgersIndexedTotal, lastIndexedLedger, recordLedgersGap } from "./metrics";
+import { logger } from "./logger";
 
 // ─── NFT Contract IDs ─────────────────────────────────────────────────────────
 /**
@@ -150,7 +151,116 @@ const INGEST_WORKERS = readIntEnv("INGEST_WORKERS", {
 
 // Stellar testnet RPC retains ~7 days ≈ 120 000 ledgers (at ~5s per ledger).
 // We cap the back-fill look-back so we never request a ledger that's already pruned.
-const RPC_MAX_LOOKBACK_LEDGERS = 100_000;
+export const DEFAULT_RPC_MAX_LOOKBACK_LEDGERS = 100_000;
+export const RPC_MAX_LOOKBACK_LEDGERS = DEFAULT_RPC_MAX_LOOKBACK_LEDGERS;
+
+/**
+ * Resolve the maximum RPC look-back ledgers for a network (#372).
+ *
+ * Priority order:
+ * 1. RPC_MAX_LOOKBACK_LEDGERS_<NETWORK> (e.g. RPC_MAX_LOOKBACK_LEDGERS_TESTNET)
+ * 2. RPC_MAX_LOOKBACK_LEDGERS
+ * 3. DEFAULT_RPC_MAX_LOOKBACK_LEDGERS (100_000)
+ */
+export function resolveRpcMaxLookback(
+  network?: Network,
+  env: NodeJS.ProcessEnv = process.env
+): number {
+  if (network) {
+    const netKey = `RPC_MAX_LOOKBACK_LEDGERS_${network.toUpperCase()}`;
+    const rawNet = env[netKey];
+    if (rawNet !== undefined && rawNet.trim() !== "") {
+      return readIntEnv(netKey, {
+        defaultValue: DEFAULT_RPC_MAX_LOOKBACK_LEDGERS,
+        min: 1,
+        env,
+      });
+    }
+  }
+
+  return readIntEnv("RPC_MAX_LOOKBACK_LEDGERS", {
+    defaultValue: DEFAULT_RPC_MAX_LOOKBACK_LEDGERS,
+    min: 1,
+    env,
+  });
+}
+
+export interface DetermineStartLedgerInput {
+  tip: number;
+  envStart?: number | null;
+  savedCursor?: number | null;
+  lookback: number;
+  tipLag?: number;
+}
+
+export interface StartLedgerDecision {
+  startLedger: number;
+  gap: number;
+  skippedRange?: {
+    from: number;
+    to: number;
+  };
+  reason: "fresh_start" | "env_only" | "cursor_only" | "both";
+}
+
+/**
+ * Pure decision function for indexer start ledger and look-back clamp gap (#372).
+ *
+ * Rules:
+ * - When both START_LEDGER and a saved cursor exist, start from the later of the
+ *   two: START_LEDGER means "do not start before this", and restarts never rewind.
+ * - When only START_LEDGER exists, start from START_LEDGER.
+ * - When only a saved cursor exists, resume from the cursor.
+ * - When neither exists (fresh start), start near the tip (tip - tipLag).
+ * - If the target ledger is older than minSafeLedger (tip - lookback), clamp
+ *   forward to minSafeLedger and record the skipped gap and range.
+ */
+export function determineStartLedger(
+  input: DetermineStartLedgerInput
+): StartLedgerDecision {
+  const { tip, envStart, savedCursor, lookback, tipLag = TIP_LAG } = input;
+  const minSafeLedger = tip - lookback;
+
+  const hasEnv = envStart !== null && envStart !== undefined && envStart > 0;
+  const hasCursor =
+    savedCursor !== null && savedCursor !== undefined && savedCursor > 0;
+
+  let target: number;
+  let reason: StartLedgerDecision["reason"];
+
+  if (hasEnv && hasCursor) {
+    target = Math.max(envStart, savedCursor);
+    reason = "both";
+  } else if (hasEnv) {
+    target = envStart;
+    reason = "env_only";
+  } else if (hasCursor) {
+    target = savedCursor;
+    reason = "cursor_only";
+  } else {
+    target = tip - tipLag;
+    reason = "fresh_start";
+  }
+
+  if (target < minSafeLedger) {
+    const gap = minSafeLedger - target;
+    return {
+      startLedger: minSafeLedger,
+      gap,
+      skippedRange: {
+        from: target,
+        to: minSafeLedger - 1,
+      },
+      reason,
+    };
+  }
+
+  return {
+    startLedger: target,
+    gap: 0,
+    reason,
+  };
+}
 
 // We leave a small buffer of ledgers behind the tip to avoid
 // reading ledgers that haven't fully propagated yet.
@@ -639,9 +749,7 @@ export async function startIndexer(network?: Network): Promise<void> {
 
   // ── Determine start ledger ──────────────────────────────────────────────────
   const latestLedger = await withRetry(() => loop.sourceSwitcher.getLatestLedger());
-  const minSafeLedger = latestLedger - RPC_MAX_LOOKBACK_LEDGERS;
-
-  let currentLedger: number;
+  const lookback = resolveRpcMaxLookback(net);
 
   // START_LEDGER is per-network too: the same sequence number means a
   // completely different point in history on each chain.
@@ -650,15 +758,37 @@ export async function startIndexer(network?: Network): Promise<void> {
   const envStart = rawStart ? parseInt(rawStart, 10) : null;
   const dbLedger = await getLastIndexedLedger(net);
 
-  if (envStart !== null && envStart > 0) {
-    currentLedger = Math.max(envStart, minSafeLedger);
-    console.log(`[indexer/${net}] Starting from env START_LEDGER=${envStart} (clamped to ${currentLedger})`);
-  } else if (dbLedger !== null) {
-    currentLedger = Math.max(dbLedger, minSafeLedger);
-    console.log(`[indexer/${net}] Resuming from DB state: ledger ${dbLedger} (clamped to ${currentLedger})`);
+  const decision = determineStartLedger({
+    tip: latestLedger,
+    envStart,
+    savedCursor: dbLedger,
+    lookback,
+    tipLag: TIP_LAG,
+  });
+
+  let currentLedger: number = decision.startLedger;
+
+  if (decision.gap > 0 && decision.skippedRange) {
+    recordLedgersGap(net, decision.gap);
+    logger.warn("indexer.ledger_gap", {
+      network: net,
+      firstSkipped: decision.skippedRange.from,
+      lastSkipped: decision.skippedRange.to,
+      gap: decision.gap,
+      startLedger: decision.startLedger,
+    });
+    console.log(
+      `[indexer/${net}] Look-back clamp skipped ${decision.gap} ledgers (${decision.skippedRange.from}..${decision.skippedRange.to}); starting from ${currentLedger}`
+    );
+  } else if (decision.reason === "both") {
+    console.log(
+      `[indexer/${net}] Starting from max(env START_LEDGER=${envStart}, DB cursor=${dbLedger}) = ${currentLedger}`
+    );
+  } else if (decision.reason === "env_only") {
+    console.log(`[indexer/${net}] Starting from env START_LEDGER=${envStart}: ledger ${currentLedger}`);
+  } else if (decision.reason === "cursor_only") {
+    console.log(`[indexer/${net}] Resuming from DB state: ledger ${dbLedger}`);
   } else {
-    // Fresh start — begin near the tip rather than trying to fetch all history.
-    currentLedger = latestLedger - TIP_LAG;
     console.log(`[indexer/${net}] No prior state — starting from tip: ledger ${currentLedger}`);
   }
 
