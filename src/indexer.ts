@@ -15,6 +15,7 @@ import {
   recordChainTip,
   initTombstoneMetrics,
   setIndexerNetworkState,
+  indexerCursorAheadLedgers,
   type IndexerActiveSource,
   type IndexerNetworkState,
 } from "./metrics";
@@ -325,6 +326,11 @@ export type LoopState = {
    * no live loop behind.
    */
   stopped: boolean;
+  /**
+   * Timestamp (ms) of the last cursor-ahead error log emitted, used to throttle
+   * log output to at most once per {@link CURSOR_AHEAD_LOG_THROTTLE_MS} (#451).
+   */
+  lastCursorAheadLogTime: number;
 };
 
 const loops = new Map<Network, LoopState>();
@@ -384,10 +390,73 @@ export function createLoopState(network: Network): LoopState {
     tombstoneCycleCount: 0,
     knownLpPools: new Set(lpPoolContractIds),
     stopped: false,
+    lastCursorAheadLogTime: 0,
   };
 }
 
 const PROCESS_STARTED_AT = Date.now();
+
+/**
+ * Small margin (in ledgers) to tolerate normal drift between indexer cursor and RPC tip.
+ * A few ledgers of difference is normal because the loop stays TIP_LAG behind
+ * and two RPC nodes can disagree briefly (#451).
+ */
+export const CURSOR_AHEAD_MARGIN_LEDGERS = 10;
+
+/**
+ * Minimum interval between log lines emitted when the indexer cursor is ahead of the chain tip.
+ * Throttles error logs to at most once every 3 minutes (#451).
+ */
+export const CURSOR_AHEAD_LOG_THROTTLE_MS = 3 * 60 * 1000;
+
+/**
+ * Pure function: returns true if the indexer cursor is ahead of the chain tip
+ * by more than the allowed margin (#451).
+ *
+ * Returns false for normal drift (e.g. within 10 ledgers).
+ * Returns true for a cursor far above tip (e.g. after a testnet wipe or reset).
+ */
+export function isCursorAhead(
+  cursor: number,
+  tip: number,
+  margin: number = CURSOR_AHEAD_MARGIN_LEDGERS
+): boolean {
+  return cursor - tip > margin;
+}
+
+/**
+ * Check whether the indexer cursor is ahead of the tip.
+ * If ahead: updates indexer_cursor_ahead_ledgers gauge and logs an error (throttled).
+ * If not ahead: clears the gauge to 0.
+ *
+ * Returns true if cursor is ahead (indicating the loop should not ingest).
+ */
+export function checkCursorAhead(
+  net: Network,
+  cursor: number,
+  tip: number,
+  loop?: LoopState
+): boolean {
+  if (isCursorAhead(cursor, tip)) {
+    const aheadBy = cursor - tip;
+    indexerCursorAheadLedgers.set({ network: net }, aheadBy);
+    const now = Date.now();
+    const lastLog = loop?.lastCursorAheadLogTime ?? 0;
+    if (now - lastLog >= CURSOR_AHEAD_LOG_THROTTLE_MS) {
+      if (loop) loop.lastCursorAheadLogTime = now;
+      logger.error("indexer.cursor_ahead", {
+        network: net,
+        cursor,
+        tip,
+        aheadBy,
+        message: `Indexer cursor (${cursor}) is ahead of chain tip (${tip}) on network ${net}. A chain reset may have occurred.`,
+      });
+    }
+    return true;
+  }
+  indexerCursorAheadLedgers.set({ network: net }, 0);
+  return false;
+}
 
 export type IndexerStats = {
   startedAt: string;
@@ -863,6 +932,11 @@ export async function startIndexer(network?: Network): Promise<void> {
       const tip = await withRetry(() => loop.sourceSwitcher.getLatestLedger(), net);
       recordChainTip(net, tip);
       const target = tip - TIP_LAG;
+
+      if (checkCursorAhead(net, currentLedger, tip, loop)) {
+        await sleep(POLL_INTERVAL_MS);
+        continue;
+      }
 
       if (currentLedger >= target) {
         loop.lastProgressAt = Date.now();

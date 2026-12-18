@@ -845,6 +845,19 @@ export const chainTipLedger = new Gauge({
 });
 
 /**
+ * Number of ledgers the indexer cursor is ahead of the chain tip, per network.
+ *
+ * Non-zero when a testnet reset or ledger wipe has occurred and the indexer's
+ * recorded cursor is ahead of the current chain tip.
+ */
+export const indexerCursorAheadLedgers = new Gauge({
+  name: "indexer_cursor_ahead_ledgers",
+  help: "Number of ledgers the indexer cursor is ahead of the chain tip, per network",
+  labelNames: ["network"] as const,
+  registers: [registry],
+});
+
+/**
  * Wall-clock duration of instrumented database operations.
  *
  * Buckets run from 5ms to 10s: below 5ms nothing here is worth alerting on,
