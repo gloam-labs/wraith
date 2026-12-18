@@ -12,12 +12,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '20'
           cache: npm
-      - run: npm ci || npm install
+      - run: npm ci
+      - run: git diff --exit-code package-lock.json
       - run: npx prisma generate
       - run: npm run typecheck
       - run: npx tsc --noEmit
@@ -36,12 +37,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '20'
           cache: npm
-      - run: npm ci || npm install
+      - run: npm ci
+      - run: git diff --exit-code package-lock.json
       - run: npx prisma generate
       - run: docker compose -f docker-compose.test.yml up -d --build
       - run: npm run test:integration
