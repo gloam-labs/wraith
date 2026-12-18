@@ -16,13 +16,21 @@ pip install wraith-py
 ```python
 from wraith import WraithClient
 
-client = WraithClient("https://wraith.example.com")
+# Connect with an optional default network ("testnet" or "mainnet") and custom headers
+client = WraithClient(
+    "https://wraith.example.com",
+    network="testnet",
+    headers={"X-Client-Tag": "data-pipeline"},
+)
 
-# Transfers received by an address
+# Transfers received by an address (uses default "testnet")
 page = client.incoming_transfers("GABC...", limit=100)
 for transfer in page.transfers:
     # is_sac distinguishes SAC-wrapped classic assets from native Soroban tokens
     print(transfer.contract_id, transfer.amount, transfer.is_sac)
+
+# Or override the network per method call
+mainnet_page = client.incoming_transfers("GABC...", network="mainnet", limit=100)
 
 # Paginate with the cursor
 if page.next_cursor:
@@ -83,8 +91,9 @@ The full table — every client, and why each gap is open or deliberate — is
 [docs/client-coverage.md](../../docs/client-coverage.md). Change this row and
 that row in the same PR.
 
-Every method here reads the deployment's default network: there is no way to ask
-for the other one (#411), and the error code the API returns is dropped (#410).
+The client supports network selection (`"testnet"` or `"mainnet"`) both as a default
+on the constructor and per method call via query parameter (#411). The error code the
+API returns is dropped (#410).
 
 All responses are returned as typed dataclasses (`Transfer`, `TransferPage`,
 `AccountSummary`, `AssetHolding`, `PopularAssets`, `PopularAsset`, `Status`,
