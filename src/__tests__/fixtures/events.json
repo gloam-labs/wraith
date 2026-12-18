@@ -15,6 +15,21 @@
     ],
     "value": "AAAACgAAAAAAAAAAAAAAASoF8gA="
   },
+  "mintNewSac": {
+    "topic": [
+      "AAAADwAAAARtaW50",
+      "AAAAEgAAAAAAAAAArud9yE50cjsuGtxESbV3hBerj0SikWcRLPfz/uY41h0=",
+      "AAAADgAAAD1VU0RDOkdEV0NPMzVRVVlRTEdPNlA3T0xXNEJaV05NTUdHVVdOUExSVlBMQ0JWRzdZTlZEWktVRElXNEtOAAAA"
+    ],
+    "value": "AAAACgAAAAAAAAAAAAAAASoF8gA="
+  },
+  "mintNewToken": {
+    "topic": [
+      "AAAADwAAAARtaW50",
+      "AAAAEgAAAAAAAAAArud9yE50cjsuGtxESbV3hBerj0SikWcRLPfz/uY41h0="
+    ],
+    "value": "AAAACgAAAAAAAAAAAAAAASoF8gA="
+  },
   "burn": {
     "topic": [
       "AAAADwAAAARidXJu",
@@ -29,10 +44,37 @@
     ],
     "value": "AAAACgAAAAAAAAAAAAAAAAAAAMg="
   },
+  "clawbackOld": {
+    "topic": [
+      "AAAADwAAAAhjbGF3YmFjaw==",
+      "AAAAEgAAAAAAAAAA7CdvsKYgszvP+5duBzZrGGNSzXrjV6xBqb+G1HlVBos=",
+      "AAAAEgAAAAAAAAAArud9yE50cjsuGtxESbV3hBerj0SikWcRLPfz/uY41h0="
+    ],
+    "value": "AAAACgAAAAAAAAAAAAAAAAAAAMg="
+  },
+  "clawbackNewSac": {
+    "topic": [
+      "AAAADwAAAAhjbGF3YmFjaw==",
+      "AAAAEgAAAAAAAAAA7CdvsKYgszvP+5duBzZrGGNSzXrjV6xBqb+G1HlVBos=",
+      "AAAADgAAAD1VU0RDOkdEV0NPMzVRVVlRTEdPNlA3T0xXNEJaV05NTUdHVVdOUExSVlBMQ0JWRzdZTlZEWktVRElXNEtOAAAA"
+    ],
+    "value": "AAAACgAAAAAAAAAAAAAAAAAAAMg="
+  },
+  "transferMuxed": {
+    "topic": [
+      "AAAADwAAAAh0cmFuc2Zlcg==",
+      "AAAAEgAAAAAAAAAA7CdvsKYgszvP+5duBzZrGGNSzXrjV6xBqb+G1HlVBos=",
+      "AAAAEgAAAAAAAAAArud9yE50cjsuGtxESbV3hBerj0SikWcRLPfz/uY41h0="
+    ],
+    "value": "AAAAEQAAAAEAAAACAAAADwAAAAZhbW91bnQAAAAAAAoAAAAAAAAAAAAAAAA7msoAAAAADwAAAAt0b19tdXhlZF9pZAAAAAAFAAAAAAAAMDk="
+  },
   "malformed": {
     "topic": ["invalid_base64"],
     "value": "invalid_base64"
   },
+  "malformedAmountVoid": "AAAAAQ==",
+  "malformedAmountString": "AAAADgAAAAQxMDAw",
+  "malformedAmountMap": "AAAAEQAAAAEAAAABAAAADwAAAAt0b19tdXhlZF9pZAAAAAAFAAAAAAAAMDk=",
   "alice": "GDWCO35QUYQLGO6P7OLW4BZWNMMGGUWNPLRVPLCBVG7YNVDZKUDIW4KN",
   "bob": "GCXOO7OIJZ2HEOZODLOEISNVO6CBPK4PISRJCZYRFT37H7XGHDLB3C7O",
   "contractId": "CBC42KFZO33TYVFDOUXFRWXYYXHFGH7W5GM4IJQSXKGFINKL2XPP4XTE"
