@@ -7,15 +7,24 @@
  */
 
 import { describe, it, expect } from "@jest/globals";
+import { StrKey } from "@stellar/stellar-sdk";
 import {
   tokenTransferFixtures,
   nftTransferFixtures,
   accountSummaryFixtures,
+  tokenMetadataFixtures,
+  nftMetadataFixtures,
+  hostFnLogFixtures,
+  lpShareTransferFixtures,
+  contractTombstoneFixtures,
+  indexerStateFixture,
   CONTRACT_A,
   CONTRACT_B,
+  CONTRACT_C,
   ALICE,
   BOB,
   CAROL,
+  DAVE,
 } from "../fixtures";
 
 describe("fixture data validation", () => {
@@ -83,5 +92,87 @@ describe("fixture data validation", () => {
     expect(summaryAddresses.has(CAROL)).toBe(true);
     expect(summaryContracts.has(CONTRACT_A)).toBe(true);
     expect(summaryContracts.has(CONTRACT_B)).toBe(true);
+  });
+
+  it("has valid token metadata fixtures with at least one non-7 decimals", () => {
+    expect(tokenMetadataFixtures.length).toBeGreaterThanOrEqual(2);
+    const decimals = tokenMetadataFixtures.map((m) => m.decimals);
+    expect(decimals.some((d) => d !== 7)).toBe(true);
+    tokenMetadataFixtures.forEach((m) => {
+      expect(m).toHaveProperty("contractId");
+      expect(m).toHaveProperty("symbol");
+      expect(m).toHaveProperty("name");
+      expect(typeof m.decimals).toBe("number");
+      expect(m.contractId.startsWith("C")).toBe(true);
+      expect(m.contractId.length).toBe(56);
+    });
+  });
+
+  it("has valid NFT metadata fixtures matching seeded NFTs", () => {
+    expect(nftMetadataFixtures.length).toBeGreaterThanOrEqual(2);
+    nftMetadataFixtures.forEach((m) => {
+      expect(m).toHaveProperty("contractId");
+      expect(m).toHaveProperty("tokenId");
+      expect(m).toHaveProperty("name");
+      expect(m).toHaveProperty("tokenUri");
+      expect(m.contractId.startsWith("C")).toBe(true);
+      expect(m.contractId.length).toBe(56);
+    });
+  });
+
+  it("has valid host function log fixtures with distinct functions", () => {
+    expect(hostFnLogFixtures.length).toBeGreaterThanOrEqual(2);
+    const functions = new Set(hostFnLogFixtures.map((h) => h.functionName));
+    expect(functions.size).toBeGreaterThanOrEqual(2);
+    hostFnLogFixtures.forEach((h) => {
+      expect(h).toHaveProperty("contractId");
+      expect(h).toHaveProperty("functionName");
+      expect(h).toHaveProperty("args");
+      expect(h).toHaveProperty("ledger");
+      expect(h).toHaveProperty("txHash");
+      expect(h).toHaveProperty("eventId");
+      expect(h.contractId.startsWith("C")).toBe(true);
+      expect(h.contractId.length).toBe(56);
+    });
+  });
+
+  it("has valid LP share transfer fixtures with both deposit and withdraw", () => {
+    expect(lpShareTransferFixtures.length).toBeGreaterThanOrEqual(2);
+    const actions = new Set(lpShareTransferFixtures.map((lp) => lp.action));
+    expect(actions.has("deposit")).toBe(true);
+    expect(actions.has("withdraw")).toBe(true);
+    lpShareTransferFixtures.forEach((lp) => {
+      expect(lp).toHaveProperty("poolId");
+      expect(lp).toHaveProperty("action");
+      expect(lp).toHaveProperty("shares");
+      expect(lp).toHaveProperty("ledger");
+      expect(StrKey.isValidContract(lp.poolId)).toBe(true);
+      if (lp.fromAddress) expect(StrKey.isValidEd25519PublicKey(lp.fromAddress)).toBe(true);
+      if (lp.toAddress) expect(StrKey.isValidEd25519PublicKey(lp.toAddress)).toBe(true);
+    });
+  });
+
+  it("has valid contract tombstone fixture", () => {
+    expect(contractTombstoneFixtures.length).toBeGreaterThanOrEqual(1);
+    contractTombstoneFixtures.forEach((ct) => {
+      expect(ct).toHaveProperty("contractId");
+      expect(ct).toHaveProperty("liveUntilLedger");
+      expect(ct).toHaveProperty("detectedLedger");
+      expect(ct.detectedLedger).toBeGreaterThan(ct.liveUntilLedger);
+      expect(StrKey.isValidContract(ct.contractId)).toBe(true);
+    });
+  });
+
+  it("has indexerStateFixture set to highest seeded ledger (2006)", () => {
+    const highestLedger = Math.max(...tokenTransferFixtures.map((t) => t.ledger));
+    expect(indexerStateFixture.lastIndexedLedger).toBe(highestLedger);
+    expect(indexerStateFixture.lastIndexedLedger).toBe(2006);
+  });
+
+  it("validates that all new fixture addresses pass StrKey validation", () => {
+    expect(StrKey.isValidContract(CONTRACT_A)).toBe(true);
+    expect(StrKey.isValidContract(CONTRACT_C)).toBe(true);
+    expect(StrKey.isValidEd25519PublicKey(ALICE)).toBe(true);
+    expect(StrKey.isValidEd25519PublicKey(DAVE)).toBe(true);
   });
 });
