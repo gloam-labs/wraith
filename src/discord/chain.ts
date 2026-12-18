@@ -252,6 +252,37 @@ interface HorizonOperation {
   created_at?: string;
 }
 
+class HorizonStatusError extends Error {
+  constructor(public readonly status: number) {
+    super(`horizon ${status}`);
+    this.name = "HorizonStatusError";
+  }
+}
+
+function isRetryableHorizonError(error: unknown): boolean {
+  if (error instanceof HorizonStatusError) {
+    return error.status >= 500;
+  }
+  return true;
+}
+
+/**
+ * Run one Horizon read with at most one retry on network error or 5xx.
+ * Returns null when Horizon is unreachable, rate limited (429), or permanently failing.
+ */
+async function attemptHorizon<T>(read: () => Promise<T>): Promise<T | null> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await read();
+    } catch (error) {
+      if (!isRetryableHorizonError(error) || attempt === 1) {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
 async function horizonOperations(account: string, order: "asc" | "desc", limit: number): Promise<HorizonOperation[] | "missing"> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), HORIZON_TIMEOUT_MS);
@@ -259,7 +290,7 @@ async function horizonOperations(account: string, order: "asc" | "desc", limit: 
     const url = `${horizonUrl()}/accounts/${account}/operations?order=${order}&limit=${limit}`;
     const response = await fetch(url, { signal: controller.signal });
     if (response.status === 404) return "missing";
-    if (!response.ok) throw new Error(`horizon ${response.status}`);
+    if (!response.ok) throw new HorizonStatusError(response.status);
     const body = (await response.json()) as { _embedded?: { records?: unknown } };
     const records = body?._embedded?.records;
     return Array.isArray(records) ? (records as HorizonOperation[]) : [];
@@ -274,7 +305,7 @@ async function horizonOperations(account: string, order: "asc" | "desc", limit: 
  * a Veil wallet sends, so this is the wallet's activity too.
  */
 export async function recentOperationCount(account: string, now = Date.now()): Promise<number | null> {
-  return attempt(async () => {
+  return attemptHorizon(async () => {
     const records = await horizonOperations(account, "desc", 200);
     if (records === "missing") return 0;
     const since = now - THIRTY_DAYS_MS;
@@ -287,8 +318,10 @@ export async function recentOperationCount(account: string, now = Date.now()): P
 
 /** When the spending account first did anything. Null when unknown or unused. */
 export async function firstOperationAt(account: string): Promise<Date | null> {
-  const records = await attempt(() => horizonOperations(account, "asc", 1));
-  if (!records || records === "missing" || records.length === 0) return null;
-  const at = Date.parse(records[0].created_at ?? "");
-  return Number.isFinite(at) ? new Date(at) : null;
+  return attemptHorizon(async () => {
+    const records = await horizonOperations(account, "asc", 1);
+    if (records === "missing" || records.length === 0) return null;
+    const at = Date.parse(records[0].created_at ?? "");
+    return Number.isFinite(at) ? new Date(at) : null;
+  });
 }
