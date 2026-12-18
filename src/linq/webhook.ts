@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 
 import { currentNetwork, parseNetwork, type Network } from "../network";
+import { ONRAMP_NETWORK } from "./onramp";
 
 /**
  * Verification for Linq's offramp webhooks.
@@ -79,6 +80,20 @@ export function resolveEventNetwork(
   event: Pick<LinqWebhookEvent, "network">,
 ): Network | null {
   if (event.network === undefined) return currentNetwork();
+  return parseNetwork(event.network);
+}
+
+/**
+ * Resolve the network for an NGN onramp or bill order event.
+ *
+ * An explicit, valid `network` wins. When the event omits it, ONRAMP_NETWORK
+ * ("mainnet") is used, because onramp and bill orders only exist on mainnet.
+ * An event that names an invalid network is rejected.
+ */
+export function resolveNgnEventNetwork(
+  event: Pick<LinqWebhookEvent, "network">,
+): Network | null {
+  if (event.network === undefined) return ONRAMP_NETWORK;
   return parseNetwork(event.network);
 }
 

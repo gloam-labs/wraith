@@ -516,7 +516,10 @@ One endpoint carries all three rails, and the body does not say which rail an
 event belongs to — only an `orderId`. So reconciliation is "find the order that
 id belongs to": the offramp table first, then `NgnOrder`. An id in neither is
 logged and ignored; nothing here creates a row, because an event for an order we
-never placed is not ours to act on.
+never placed is not ours to act on. When an event names an explicit valid
+network, that network is used; when omitted, off-ramp orders resolve against the
+deployment's configured network (`STELLAR_NETWORK`), while on-ramp and bill
+orders always look up against `mainnet` where those orders exclusively exist.
 
 Reconciliation is idempotent per event and order-safe for finished orders — it
 writes settled figures to a row keyed on the order id, ignores late non-terminal
