@@ -195,6 +195,27 @@ function makeTransferEvent(
   };
 }
 
+function makeSacTransferEvent(
+  eventId: string,
+  contractId: string,
+  from: string,
+  to: string,
+  amount: bigint,
+  ledger: number,
+  asset = "native",
+): RawEvent {
+  return {
+    id: eventId,
+    type: "contract",
+    ledger,
+    ledgerClosedAt: "2026-01-15T00:00:00Z",
+    contractId,
+    txHash: `tx-${eventId}`,
+    topic: [sym("transfer"), addr(from), addr(to), nativeToScVal(asset, { type: "string" })],
+    value: i128(amount),
+  };
+}
+
 describe("processEventBatch replay idempotency (#367)", () => {
   const emitted: TransferEvent[] = [];
   const onTransfer = (ev: TransferEvent) => {
@@ -372,5 +393,58 @@ describe("processEventBatch replay idempotency (#367)", () => {
     const result: TransferRecord[] = await upsertTransfersReturning([], "testnet");
     expect(result).toEqual([]);
     expect(mockCreateManyAndReturn).not.toHaveBeenCalled();
+  });
+
+  it("routes 4-topic SAC transfers to TokenTransfer, AccountSummary, and the live transfer stream (#364)", async () => {
+    const sacNative = makeSacTransferEvent("0000500-00001", CONTRACT_A, ALICE, BOB, 500n, 500, "native");
+    const sacUsdc = makeSacTransferEvent(
+      "0000500-00002",
+      CONTRACT_B,
+      BOB,
+      CAROL,
+      200n,
+      500,
+      "USDC:GDWCO35QUYQLGO6P7OLW4BZWNMMGGUWNPLRVPLCBVG7YNVDZKUDIW4KN",
+    );
+    const ctx = { network: "testnet" as const, knownLpPools: new Set<string>() };
+
+    const result = await processEventBatch([sacNative, sacUsdc], ctx);
+
+    // Both 4-topic SAC events must be classified as fungible, not NFT transfers (#364).
+    expect(result.fungibleInserted).toBe(2);
+    expect(result.nftInserted).toBe(0);
+
+    // Both must update AccountSummary.
+    expect(mockAccountSummaries.get(`testnet:${ALICE}:${CONTRACT_A}`)).toEqual({
+      network: "testnet",
+      sent: 500n,
+      received: 0n,
+      txCount: 1,
+    });
+    expect(mockAccountSummaries.get(`testnet:${BOB}:${CONTRACT_A}`)).toEqual({
+      network: "testnet",
+      sent: 0n,
+      received: 500n,
+      txCount: 1,
+    });
+    expect(mockAccountSummaries.get(`testnet:${BOB}:${CONTRACT_B}`)).toEqual({
+      network: "testnet",
+      sent: 200n,
+      received: 0n,
+      txCount: 1,
+    });
+    expect(mockAccountSummaries.get(`testnet:${CAROL}:${CONTRACT_B}`)).toEqual({
+      network: "testnet",
+      sent: 0n,
+      received: 200n,
+      txCount: 1,
+    });
+
+    // Both must be broadcast on the live transfer stream.
+    expect(emitted).toHaveLength(2);
+    expect(emitted[0].eventId).toBe(sacNative.id);
+    expect(emitted[0].amount).toBe("500");
+    expect(emitted[1].eventId).toBe(sacUsdc.id);
+    expect(emitted[1].amount).toBe("200");
   });
 });

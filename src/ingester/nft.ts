@@ -36,18 +36,52 @@ export interface NftMetadataPayload {
  *   [Symbol("transfer"), Address(from), Address(to), ScVal(token_id)]
  * and a void value — distinguishing them from SEP-41 fungible transfers which
  * have 3 topics and an i128 amount as the value.
+ *
+ * Stellar Asset Contract (SAC) transfers also have 4 topics:
+ *   [Symbol("transfer"), Address(from), Address(to), ScVal(asset)]
+ * but their value is an i128 amount (or muxed amount map).
+ *
+ * A transfer event is an NFT transfer if:
+ *  1. topic[0] is "transfer", topic[1] is from address, topic[2] is to address.
+ *  2. value is NOT an amount (an amount is i128 or map). Any transfer with an
+ *     i128 (or map) value is fungible, however many topics it has (#364).
+ *  3. Either:
+ *     - topic.length >= 4: the token id is in topic[3] (CAP-46 layout, value is void).
+ *     - topic.length === 3: the token id is in value (non-i128, non-void data,
+ *       matching contracts where transfers emit token id in value like mint/burn).
  */
 export function isNftTransferEvent(raw: RawEvent): boolean {
-  if (!raw.topic || raw.topic.length < 4) return false;
+  if (!raw.topic || raw.topic.length < 3) return false;
   try {
     const sym = scValToNative(raw.topic[0]);
     if (sym !== "transfer") return false;
     if (raw.topic[1].switch() !== xdr.ScValType.scvAddress()) return false;
     if (raw.topic[2].switch() !== xdr.ScValType.scvAddress()) return false;
+
+    // An amount is i128 (or map); a transfer with an i128 value is fungible,
+    // however many topics it has. SAC transfers emit 4 topics (transfer, from,
+    // to, asset) with an i128 amount in the value (#364).
+    if (!raw.value) return false;
+    const valType = raw.value.switch();
+    if (valType === xdr.ScValType.scvI128() || valType === xdr.ScValType.scvMap()) {
+      return false;
+    }
+
+    // 4+ topics: standard CAP-46 NFT transfer where topic[3] is the token id
+    // and value is void (or non-amount).
+    if (raw.topic.length >= 4) {
+      return true;
+    }
+
+    // 3 topics: token id is in data/value. Value must not be void or an amount.
+    if (valType !== xdr.ScValType.scvVoid()) {
+      return true;
+    }
+
+    return false;
   } catch {
     return false;
   }
-  return true;
 }
 
 /**
@@ -139,7 +173,7 @@ export function parseNftTransferEvent(raw: RawEvent): NftTransferRecord | null {
   try {
     const fromAddress = Address.fromScVal(topic[1]).toString();
     const toAddress = Address.fromScVal(topic[2]).toString();
-    const tokenId = decodeTokenId(topic[3]);
+    const tokenId = topic.length >= 4 ? decodeTokenId(topic[3]) : decodeTokenId(raw.value);
     return {
       contractId,
       tokenId,
@@ -166,8 +200,10 @@ export function parseNftEvents(
     if (!isNftEvent(raw)) continue;
     const record = parseNftTransferEvent(raw);
     if (record) {
-      // The token id is a topic on a transfer and the data on a mint or burn.
-      results.push({ record, tokenIdScVal: isNftTransferEvent(raw) ? raw.topic[3] : raw.value });
+      // The token id is a topic on a 4-topic transfer and the data on a mint, burn, or 3-topic transfer.
+      const tokenIdScVal =
+        isNftTransferEvent(raw) && raw.topic.length >= 4 ? raw.topic[3] : raw.value;
+      results.push({ record, tokenIdScVal });
     }
   }
   return results;

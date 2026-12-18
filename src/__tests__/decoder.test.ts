@@ -27,6 +27,44 @@ describe("Soroban XDR Decoder", () => {
     expect(result?.amount).toBe("1000000000");
   });
 
+  it("correctly parses a 4-topic SAC transfer event (#364)", () => {
+    // Stellar Asset Contract (SAC) emits:
+    // [Symbol("transfer"), Address(from), Address(to), String("native")] with i128 amount
+    const raw = {
+      ...common,
+      topic: [
+        ...fixtures.transfer.topic.map((t) => xdr.ScVal.fromXDR(t, "base64")),
+        xdr.ScVal.scvString("native"),
+      ],
+      value: xdr.ScVal.fromXDR(fixtures.transfer.value, "base64"),
+    };
+
+    const result = parseEvent(raw);
+    expect(result).not.toBeNull();
+    expect(result?.eventType).toBe("transfer");
+    expect(result?.fromAddress).toBe(fixtures.alice);
+    expect(result?.toAddress).toBe(fixtures.bob);
+    expect(result?.amount).toBe("1000000000");
+  });
+
+  it("correctly parses a 4-topic SAC classic credit transfer event (#364)", () => {
+    const raw = {
+      ...common,
+      topic: [
+        ...fixtures.transfer.topic.map((t) => xdr.ScVal.fromXDR(t, "base64")),
+        xdr.ScVal.scvString("USDC:GDWCO35QUYQLGO6P7OLW4BZWNMMGGUWNPLRVPLCBVG7YNVDZKUDIW4KN"),
+      ],
+      value: xdr.ScVal.fromXDR(fixtures.transfer.value, "base64"),
+    };
+
+    const result = parseEvent(raw);
+    expect(result).not.toBeNull();
+    expect(result?.eventType).toBe("transfer");
+    expect(result?.fromAddress).toBe(fixtures.alice);
+    expect(result?.toAddress).toBe(fixtures.bob);
+    expect(result?.amount).toBe("1000000000");
+  });
+
   it("correctly parses a 'mint' event", () => {
     const raw = {
       ...common,
