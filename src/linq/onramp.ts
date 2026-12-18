@@ -39,6 +39,7 @@
  */
 
 import { LinqError, linqCall, linqTransport, retryOnProviderFailure, TOTAL_BUDGET_MS } from "./http";
+import { Network } from "../network";
 
 export { unexplainedFailure } from "./http";
 
@@ -53,6 +54,17 @@ const call = linqCall;
 // ─── Network guard ───────────────────────────────────────────────────────────
 
 /**
+ * The only network onramp and bill orders can exist on.
+ *
+ * Linq has no sandbox — every call here moves real naira and real crypto. A
+ * Stellar G… address is valid on both networks, so an onramp or bill order placed
+ * by someone using the testnet build would take real naira and deliver on mainnet,
+ * invisible to their testnet wallet. Both the router gate and the webhook lookup
+ * use this constant so their rule cannot drift.
+ */
+export const ONRAMP_NETWORK: Network = "mainnet";
+
+/**
  * Refuse an onramp on anything but mainnet.
  *
  * Linq has no sandbox, so there is no testnet equivalent of this flow to fall
@@ -61,7 +73,7 @@ const call = linqCall;
  * worse than refusing: the money leaves and the wallet shows nothing.
  */
 export function assertOnrampNetwork(network: string): void {
-  if (network !== "mainnet") {
+  if (network !== ONRAMP_NETWORK) {
     throw new LinqError(
       "Buying with naira is only available on mainnet. Linq has no test environment, so this would move real money against a test wallet.",
       400,

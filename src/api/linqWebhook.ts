@@ -12,7 +12,6 @@ import {
 import { recordMoneyFailure } from "../linq/moneyFailures";
 import { reconcileNgnOrder } from "../linq/ngnOrders";
 import { reconcileOfframpOrder } from "../linq/offrampOrders";
-import { DEFAULT_NETWORK } from "../network";
 
 /**
  * Linq's webhook, for every rail.
@@ -69,6 +68,12 @@ export function createLinqWebhookRouter(): Router {
       // in fact process.
       res.status(200).json({ ok: true });
 
+      const network = resolveEventNetwork(event);
+      if (!network) {
+        console.warn(`[linq] webhook for order ${event.orderId} names an invalid network`);
+        return;
+      }
+
       try {
         // Amount/ratio guard: reject values that cannot be an amount at all
         // before touching the order store. The floor (MIN_PLAUSIBLE_NGN = 0)
@@ -102,11 +107,6 @@ export function createLinqWebhookRouter(): Router {
         // (e.g. `refund_pending`) still pass through: an in-progress unwind
         // updates status so the sweep picks the order up again, and a money
         // failure is recorded once a final failure ending arrives.
-        const network = resolveEventNetwork(event);
-        if (!network) {
-          console.warn(`[linq] webhook for order ${event.orderId} names an invalid network`);
-          return;
-        }
 
         // Same reconciliation the periodic sweep uses, so a webhook that
         // arrives late and a poll that arrives first cannot disagree.
@@ -127,7 +127,7 @@ export function createLinqWebhookRouter(): Router {
         // and the lookup itself is what failed. The error's name only: a
         // database error's message is not operator-facing prose.
         await recordMoneyFailure({
-          network: DEFAULT_NETWORK,
+          network,
           rail: "unknown",
           kind: "reconcile_failed",
           orderId: event.orderId,

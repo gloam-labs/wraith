@@ -389,10 +389,9 @@ describe("a rejected payout", () => {
 describe("an order that ended failed after the user paid", () => {
   it("is recorded on the rail the order was placed on", async () => {
     await recordNgnOrder({
-      // The webhook carries no network, so reconciliation resolves it with
-      // currentNetwork() — testnet by default. Seed the order on that same
-      // network or the compound-key lookup will not find it.
-      network: "testnet",
+      // Bills and onramp orders can only exist on mainnet (#449). Even when the
+      // webhook omits network, reconciliation resolves it to mainnet.
+      network: "mainnet",
       kind: "bill",
       orderId: "00000000-0000-4000-8000-0000000000b1",
       customerRef: "ref_test_0001",
@@ -417,7 +416,7 @@ describe("an order that ended failed after the user paid", () => {
     const failure = tables.moneyFailure[0];
     expect(failure.kind).toBe("order_failed");
     expect(failure.rail).toBe("bill");
-    expect(failure.network).toBe("testnet");
+    expect(failure.network).toBe("mainnet");
     expect(failure.orderId).toBe("00000000-0000-4000-8000-0000000000b1");
     expect(failure.message).toContain("Bill order ended as");
     expect(tables.ngnOrder[0].status).toBe("failed: provider declined");
@@ -425,7 +424,7 @@ describe("an order that ended failed after the user paid", () => {
 
   it("an onramp failure is recorded as onramp, not bill", async () => {
     await recordNgnOrder({
-      network: "testnet",
+      network: "mainnet",
       kind: "onramp",
       orderId: "00000000-0000-4000-8000-0000000000a1",
       customerRef: "ref_test_0001",
@@ -447,6 +446,7 @@ describe("an order that ended failed after the user paid", () => {
     expect(tables.moneyFailure).toHaveLength(1);
     expect(tables.moneyFailure[0].rail).toBe("onramp");
     expect(tables.moneyFailure[0].kind).toBe("order_failed");
+    expect(tables.moneyFailure[0].network).toBe("mainnet");
   });
 });
 
@@ -477,6 +477,25 @@ describe("when reconciliation gives up", () => {
     // in the log, not in an operator-facing record.
     expect(failure.message).toContain("Error");
     expect(failure.message).not.toContain("connection terminated");
+  });
+
+  it("records the give-up under the event's network instead of DEFAULT_NETWORK", async () => {
+    const app = makeApp();
+    jest.spyOn(prisma.offrampOrder, "findUnique").mockRejectedValueOnce(new Error("connection dropped"));
+
+    const res = await deliver(app, {
+      event: "order.failed",
+      orderId: "00000000-0000-4000-8000-0000000000f1",
+      network: "mainnet",
+      status: "failed",
+    });
+    await reconciled();
+
+    expect(res.status).toBe(200);
+    expect(tables.moneyFailure).toHaveLength(1);
+    const failure = tables.moneyFailure[0];
+    expect(failure.kind).toBe("reconcile_failed");
+    expect(failure.network).toBe("mainnet");
   });
 
   it("still counts in metrics when the failure row itself cannot be written", async () => {
@@ -608,7 +627,7 @@ describe("a pending refund", () => {
 
   it("an onramp refund_pending writes no failure row; the refund itself does", async () => {
     await recordNgnOrder({
-      network: "testnet",
+      network: "mainnet",
       kind: "onramp",
       orderId: "00000000-0000-4000-8000-0000000000c1",
       customerRef: "ref_test_0002",
@@ -654,7 +673,7 @@ describe("GET /ops/failures", () => {
     });
     await reconciled();
     await recordNgnOrder({
-      network: "testnet",
+      network: "mainnet",
       kind: "bill",
       orderId: "00000000-0000-4000-8000-0000000000b2",
       customerRef: "ref_test_0001",

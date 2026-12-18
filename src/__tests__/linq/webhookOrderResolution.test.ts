@@ -234,6 +234,64 @@ describe("Linq webhook order resolution", () => {
     });
   });
 
+  it("reconciles mainnet NGN order when event omits network in a testnet-default deployment (#449)", async () => {
+    process.env.STELLAR_NETWORK = "testnet";
+    process.env.NETWORKS = "testnet,mainnet";
+    const testnet = seedNgn("testnet");
+    const mainnet = seedNgn("mainnet");
+
+    const res = await deliver(makeApp(), {
+      event: "order.completed",
+      orderId: ORDER_ID,
+      status: "completed",
+      amountStableCoin: 25,
+      amountNGN: 41250,
+      txHash: "stub-mainnet-testnet-deployment-tx",
+    });
+
+    expect(res.status).toBe(200);
+    await reconciled();
+
+    expect(mainnet).toMatchObject({
+      status: "completed",
+      txHash: "stub-mainnet-testnet-deployment-tx",
+    });
+    expect(testnet).toMatchObject({ status: "initiated" });
+    expect(testnet.txHash).toBeUndefined();
+    expect(prisma.ngnOrder.findUnique).toHaveBeenCalledWith({
+      where: { network_orderId: { network: "mainnet", orderId: ORDER_ID } },
+    });
+  });
+
+  it("reconciles testnet offramp order when event omits network in a testnet-default deployment (#449)", async () => {
+    process.env.STELLAR_NETWORK = "testnet";
+    process.env.NETWORKS = "testnet,mainnet";
+    const testnet = seedOfframp("testnet");
+    const mainnet = seedOfframp("mainnet");
+
+    const res = await deliver(makeApp(), {
+      event: "order.completed",
+      orderId: ORDER_ID,
+      status: "completed",
+      amountStableCoin: 25,
+      amountNGN: 41250,
+      txHash: "stub-testnet-offramp-tx",
+    });
+
+    expect(res.status).toBe(200);
+    await reconciled();
+
+    expect(testnet).toMatchObject({
+      status: "completed",
+      depositTxHash: "stub-testnet-offramp-tx",
+    });
+    expect(mainnet).toMatchObject({ status: "initiated" });
+    expect(prisma.offrampOrder.findUnique).toHaveBeenCalledWith({
+      where: { network_orderId: { network: "testnet", orderId: ORDER_ID } },
+    });
+    expect(prisma.ngnOrder.findUnique).not.toHaveBeenCalled();
+  });
+
   it("does not act on an event that names an invalid network", async () => {
     process.env.STELLAR_NETWORK = "mainnet";
     const mainnet = seedNgn("mainnet");
