@@ -52,3 +52,79 @@ jobs:
       - name: Tear down integration stack
         if: always()
         run: docker compose -f docker-compose.test.yml down -v
+
+  schema-guard:
+    name: Verify additive schema changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: wraith
+          POSTGRES_PASSWORD: wraith
+          POSTGRES_DB: wraith_schema_guard
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready -U wraith -d wraith_schema_guard
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check for schema changes
+        id: check-diff
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE_REF="origin/${{ github.base_ref }}"
+          else
+            BASE_REF="HEAD~1"
+          fi
+          if git diff --name-only "$BASE_REF"...HEAD | grep -q "^prisma/schema.prisma$"; then
+            echo "schema_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "schema_changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.check-diff.outputs.schema_changed == 'true'
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Install dependencies
+        if: steps.check-diff.outputs.schema_changed == 'true'
+        run: npm ci || npm install
+
+      - name: Verify additive schema migration
+        if: steps.check-diff.outputs.schema_changed == 'true'
+        env:
+          DATABASE_URL: postgresql://wraith:wraith@localhost:5432/wraith_schema_guard
+          DIRECT_DATABASE_URL: postgresql://wraith:wraith@localhost:5432/wraith_schema_guard
+        run: |
+          # 1. Save PR schema
+          cp prisma/schema.prisma /tmp/pr-schema.prisma
+
+          # 2. Checkout base schema
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git checkout "origin/${{ github.base_ref }}" -- prisma/schema.prisma
+          else
+            git checkout HEAD~1 -- prisma/schema.prisma
+          fi
+
+          # 3. Push base schema to clean database
+          npx prisma db push --skip-generate
+
+          # 4. Seed all models with synthetic data
+          npx ts-node scripts/seed-all-models.ts
+
+          # 5. Restore PR schema
+          cp /tmp/pr-schema.prisma prisma/schema.prisma
+
+          # 6. Verify PR schema applies additively to populated database
+          npx ts-node scripts/check-schema-additive.ts
+
