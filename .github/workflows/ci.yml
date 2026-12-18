@@ -67,10 +67,10 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready -U wraith -d wraith_schema_guard
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 5
+          --health-cmd="pg_isready -U wraith -d wraith_schema_guard"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=5
     steps:
       - uses: actions/checkout@v4
         with:
