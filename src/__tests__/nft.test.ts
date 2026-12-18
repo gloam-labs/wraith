@@ -57,6 +57,43 @@ function makeFungibleEvent(): RawEvent {
   };
 }
 
+/**
+ * Build a 4-topic Stellar Asset Contract (SAC) transfer RawEvent:
+ *   topics = [Symbol("transfer"), Address(from), Address(to), String(asset)]
+ *   value  = i128(amount)
+ */
+function makeSacTransferEvent(asset = "native", amount = 1_000_000_000n): RawEvent {
+  return {
+    ...COMMON,
+    id: "0000000000000000001-00050",
+    topic: [
+      nativeToScVal("transfer", { type: "symbol" }),
+      Address.fromString(ALICE).toScVal(),
+      Address.fromString(BOB).toScVal(),
+      nativeToScVal(asset, { type: "string" }),
+    ],
+    value: nativeToScVal(amount, { type: "i128" }),
+  };
+}
+
+/**
+ * Build a 3-topic NFT transfer RawEvent (token id emitted in value):
+ *   topics = [Symbol("transfer"), Address(from), Address(to)]
+ *   value  = u32(tokenId)
+ */
+function makeThreeTopicNftEvent(tokenId = 99): RawEvent {
+  return {
+    ...COMMON,
+    id: "0000000000000000001-00051",
+    topic: [
+      nativeToScVal("transfer", { type: "symbol" }),
+      Address.fromString(ALICE).toScVal(),
+      Address.fromString(BOB).toScVal(),
+    ],
+    value: nativeToScVal(tokenId, { type: "u32" }),
+  };
+}
+
 // ─── isNftTransferEvent ───────────────────────────────────────────────────────
 
 describe("isNftTransferEvent", () => {
@@ -66,6 +103,20 @@ describe("isNftTransferEvent", () => {
 
   it("returns false for 3-topic fungible transfer", () => {
     expect(isNftTransferEvent(makeFungibleEvent())).toBe(false);
+  });
+
+  it("returns false for 4-topic SAC native XLM transfer (issue #364)", () => {
+    expect(isNftTransferEvent(makeSacTransferEvent("native"))).toBe(false);
+  });
+
+  it("returns false for 4-topic SAC classic credit transfer (issue #364)", () => {
+    expect(
+      isNftTransferEvent(makeSacTransferEvent("USDC:GDWCO35QUYQLGO6P7OLW4BZWNMMGGUWNPLRVPLCBVG7YNVDZKUDIW4KN")),
+    ).toBe(false);
+  });
+
+  it("returns true for 3-topic NFT transfer with token id in value", () => {
+    expect(isNftTransferEvent(makeThreeTopicNftEvent(99))).toBe(true);
   });
 
   it("returns false when symbol is not 'transfer'", () => {
@@ -145,6 +196,20 @@ describe("parseNftTransferEvent", () => {
     expect(parseNftTransferEvent(makeFungibleEvent())).toBeNull();
   });
 
+  it("returns null for a SAC transfer (4 topics with i128 amount) (#364)", () => {
+    expect(parseNftTransferEvent(makeSacTransferEvent())).toBeNull();
+  });
+
+  it("parses a 3-topic NFT transfer with token id in data/value", () => {
+    const result = parseNftTransferEvent(makeThreeTopicNftEvent(99));
+    expect(result).not.toBeNull();
+    expect(result?.contractId).toBe(CONTRACT);
+    expect(result?.tokenId).toBe("99");
+    expect(result?.fromAddress).toBe(ALICE);
+    expect(result?.toAddress).toBe(BOB);
+    expect(result?.ledger).toBe(100);
+  });
+
   it("sets ledgerClosedAt as a proper Date", () => {
     const result = parseNftTransferEvent(makeNftEvent());
     expect(result?.ledgerClosedAt).toBeInstanceOf(Date);
@@ -159,12 +224,15 @@ describe("parseNftEvents", () => {
     const batch: RawEvent[] = [
       makeNftEvent(1n, "id-001"),
       makeFungibleEvent(),
+      makeSacTransferEvent("native"),
+      makeThreeTopicNftEvent(99),
       makeNftEvent(2n, "id-003"),
     ];
     const results = parseNftEvents(batch);
-    expect(results).toHaveLength(2);
+    expect(results).toHaveLength(3);
     expect(results[0].record.tokenId).toBe("1");
-    expect(results[1].record.tokenId).toBe("2");
+    expect(results[1].record.tokenId).toBe("99");
+    expect(results[2].record.tokenId).toBe("2");
   });
 
   it("returns the tokenIdScVal alongside each record", () => {
