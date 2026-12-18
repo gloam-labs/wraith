@@ -1,10 +1,12 @@
 import {
   planPartitionRetention,
+  mapPartitionRowsToPlan,
   inferPartitionRangeEnd,
   formatQualifiedIdentifier,
   runPartitionRetentionJob,
   startPartitionRetentionJob,
   type PartitionMetadata,
+  type PartitionQueryRow,
 } from "../jobs/retention";
 import { prisma } from "../db";
 
@@ -62,6 +64,14 @@ describe("Partition retention unit tests (#294)", () => {
       expect(inferPartitionRangeEnd("token_transfers_latest")).toBeNull();
       expect(inferPartitionRangeEnd("token_transfers_123")).toBeNull();
     });
+
+    it("returns null for unreal calendar dates such as month 13 or invalid day", () => {
+      expect(inferPartitionRangeEnd("token_transfers_202413")).toBeNull();
+      expect(inferPartitionRangeEnd("token_transfers_20241301")).toBeNull();
+      expect(inferPartitionRangeEnd("token_transfers_20240001")).toBeNull();
+      expect(inferPartitionRangeEnd("token_transfers_20240231")).toBeNull();
+      expect(inferPartitionRangeEnd("token_transfers_20240431")).toBeNull();
+    });
   });
 
   describe("planPartitionRetention", () => {
@@ -96,6 +106,99 @@ describe("Partition retention unit tests (#294)", () => {
       expect(plan.compress.map((partition) => partition.name)).toEqual(["token_transfers_202409"]);
       expect(plan.archive.map((partition) => partition.name)).toEqual(["token_transfers_202406"]);
       expect(plan.skipped.map((partition) => partition.name)).toEqual(["token_transfers_202411"]);
+    });
+
+    it("skips partitions with null rangeEnd and logs a warning", () => {
+      const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+      const now = new Date("2024-12-15T00:00:00.000Z");
+      const partitions: PartitionMetadata[] = [
+        {
+          name: "token_transfers_default",
+          schema: "wraith",
+          parentTable: "token_transfers",
+          rangeEnd: null,
+          sizeBytes: 10_000,
+        },
+      ];
+
+      const plan = planPartitionRetention(partitions, now, 3, 6);
+
+      expect(plan.skipped.map((p) => p.name)).toEqual(["token_transfers_default"]);
+      expect(plan.archive).toEqual([]);
+      expect(plan.compress).toEqual([]);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("Skipping partition with unparseable date: token_transfers_default")
+      );
+
+      warnSpy.mockRestore();
+    });
+  });
+
+  describe("mapPartitionRowsToPlan pure mapping", () => {
+    it("routes unparseable and undated partitions to skipped without archiving", () => {
+      const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+      const now = new Date("2024-12-15T00:00:00.000Z");
+      const rows: PartitionQueryRow[] = [
+        {
+          name: "token_transfers_default",
+          schema: "wraith",
+          parentTable: "token_transfers",
+          sizeBytes: 5000,
+        },
+        {
+          name: "token_transfers_custom_partition",
+          schema: "wraith",
+          parentTable: "token_transfers",
+          sizeBytes: 7000,
+        },
+        {
+          name: "token_transfers_202401",
+          schema: "wraith",
+          parentTable: "token_transfers",
+          sizeBytes: 9000,
+        },
+      ];
+
+      const plan = mapPartitionRowsToPlan(rows, now, 3, 6);
+
+      expect(plan.skipped.map((p) => p.name)).toContain("token_transfers_default");
+      expect(plan.skipped.map((p) => p.name)).toContain("token_transfers_custom_partition");
+      expect(plan.archive.map((p) => p.name)).toEqual(["token_transfers_202401"]);
+      expect(plan.compress).toEqual([]);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("Skipping partition with unparseable date: token_transfers_default")
+      );
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("Skipping partition with unparseable date: token_transfers_custom_partition")
+      );
+
+      warnSpy.mockRestore();
+    });
+
+    it("carries real sizeBytes from query result whether snake_case or camelCase", () => {
+      const now = new Date("2024-12-15T00:00:00.000Z");
+      const rows: PartitionQueryRow[] = [
+        {
+          name: "token_transfers_202401",
+          schema: "wraith",
+          parent_table: "token_transfers",
+          size_bytes: 12345,
+        } as unknown as PartitionQueryRow,
+        {
+          name: "token_transfers_202402",
+          schema: "wraith",
+          parentTable: "token_transfers",
+          sizeBytes: 67890,
+        },
+      ];
+
+      const plan = mapPartitionRowsToPlan(rows, now, 3, 6);
+
+      expect(plan.archive).toHaveLength(2);
+      expect(plan.archive[0].sizeBytes).toBe(12345);
+      expect(plan.archive[0].parentTable).toBe("token_transfers");
+      expect(plan.archive[1].sizeBytes).toBe(67890);
+      expect(plan.archive[1].parentTable).toBe("token_transfers");
     });
   });
 
@@ -164,6 +267,51 @@ describe("Partition retention unit tests (#294)", () => {
       );
       expect(prisma.$executeRawUnsafe).toHaveBeenCalledWith(
         expect.stringContaining("'partial_failure'")
+      );
+
+      warnSpy.mockRestore();
+    });
+
+    it("writes no RetentionJobRun row and runs no DDL when no partitions exist", async () => {
+      (prisma.$queryRaw as jest.Mock).mockResolvedValue([]);
+
+      const result = await runPartitionRetentionJob();
+
+      expect(result).toEqual({
+        compressed: 0,
+        archived: 0,
+        reclaimedBytes: 0,
+        skipped: 0,
+      });
+
+      expect(prisma.$executeRawUnsafe).not.toHaveBeenCalled();
+    });
+
+    it("does not archive partitions whose date cannot be read during job execution", async () => {
+      const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+      const mockPartitions = [
+        { name: "token_transfers_default", schema: "wraith", parentTable: "token_transfers", sizeBytes: 15000 },
+        { name: "token_transfers_202401", schema: "wraith", parentTable: "token_transfers", sizeBytes: 5000 },
+      ];
+
+      (prisma.$queryRaw as jest.Mock).mockResolvedValue(mockPartitions);
+      (prisma.$executeRawUnsafe as jest.Mock).mockResolvedValue(1);
+
+      const result = await runPartitionRetentionJob({
+        compressionWindowMonths: 3,
+        retentionWindowMonths: 6,
+        now: new Date("2024-12-01T00:00:00.000Z"),
+      });
+
+      expect(result.archived).toBe(1);
+      expect(result.reclaimedBytes).toBe(5000);
+      expect(result.skipped).toBe(1);
+
+      expect(prisma.$executeRawUnsafe).toHaveBeenCalledWith(
+        expect.stringContaining('ALTER TABLE "token_transfers_202401" SET SCHEMA "wraith_archive"')
+      );
+      expect(prisma.$executeRawUnsafe).not.toHaveBeenCalledWith(
+        expect.stringContaining('ALTER TABLE "token_transfers_default" SET SCHEMA "wraith_archive"')
       );
 
       warnSpy.mockRestore();

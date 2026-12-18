@@ -4,8 +4,17 @@ export type PartitionMetadata = {
   name: string;
   schema: string;
   parentTable: string;
-  rangeEnd: Date;
+  rangeEnd: Date | null;
   sizeBytes: number;
+};
+
+export type PartitionQueryRow = {
+  name: string;
+  schema: string;
+  parentTable?: string;
+  parent_table?: string;
+  sizeBytes?: number | bigint | string;
+  size_bytes?: number | bigint | string;
 };
 
 export type RetentionPlan = {
@@ -22,8 +31,24 @@ export function inferPartitionRangeEnd(name: string): Date | null {
   const match = name.match(/_(\d{4})(\d{2})(\d{2})?$/);
   if (!match) return null;
 
-  const [, year, month, day] = match;
-  return new Date(Date.UTC(parseInt(year, 10), parseInt(month, 10) - 1, day ? parseInt(day, 10) : 1));
+  const [, yearStr, monthStr, dayStr] = match;
+  const year = parseInt(yearStr, 10);
+  const month = parseInt(monthStr, 10);
+  const day = dayStr ? parseInt(dayStr, 10) : 1;
+
+  if (month < 1 || month > 12) return null;
+  if (day < 1 || day > 31) return null;
+
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  return date;
 }
 
 export function formatQualifiedIdentifier(identifier: string): string {
@@ -45,6 +70,12 @@ export function planPartitionRetention(
   const skipped: PartitionMetadata[] = [];
 
   for (const partition of partitions) {
+    if (!partition.rangeEnd) {
+      console.warn(`[retention] Skipping partition with unparseable date: ${partition.name}`);
+      skipped.push(partition);
+      continue;
+    }
+
     const ageMonths = monthsBetween(partition.rangeEnd, now);
 
     if (ageMonths >= retentionWindowMonths) {
@@ -59,6 +90,32 @@ export function planPartitionRetention(
   return { compress, archive, skipped };
 }
 
+export function mapPartitionRowsToPlan(
+  rows: PartitionQueryRow[],
+  now: Date,
+  compressionWindowMonths = 3,
+  retentionWindowMonths = 6
+): RetentionPlan {
+  const partitions: PartitionMetadata[] = [];
+
+  for (const row of rows) {
+    const parentTable = row.parentTable ?? row.parent_table ?? "";
+    const rawSize = row.sizeBytes ?? row.size_bytes ?? 0;
+    const sizeBytes = Number(rawSize);
+    const rangeEnd = inferPartitionRangeEnd(row.name);
+
+    partitions.push({
+      name: row.name,
+      schema: row.schema,
+      parentTable,
+      rangeEnd,
+      sizeBytes,
+    });
+  }
+
+  return planPartitionRetention(partitions, now, compressionWindowMonths, retentionWindowMonths);
+}
+
 export async function runPartitionRetentionJob(options?: {
   compressionWindowMonths?: number;
   retentionWindowMonths?: number;
@@ -68,12 +125,12 @@ export async function runPartitionRetentionJob(options?: {
   const retentionWindowMonths = options?.retentionWindowMonths ?? 6;
   const now = options?.now ?? new Date();
 
-  const partitions = await prisma.$queryRaw<Array<{ name: string; schema: string; parentTable: string; sizeBytes: number }>>`
+  const partitions = await prisma.$queryRaw<PartitionQueryRow[]>`
     SELECT
       c.oid::regclass::text AS name,
       n.nspname AS schema,
-      p.relname AS parent_table,
-      pg_total_relation_size(c.oid) AS size_bytes
+      p.relname AS "parentTable",
+      pg_total_relation_size(c.oid) AS "sizeBytes"
     FROM pg_inherits i
     JOIN pg_class c ON c.oid = i.inhrelid
     JOIN pg_class p ON p.oid = i.inhparent
@@ -83,15 +140,15 @@ export async function runPartitionRetentionJob(options?: {
       AND c.relkind = 'r'
   `;
 
-  const plan = planPartitionRetention(
-    partitions.map((partition) => ({
-      ...partition,
-      rangeEnd: inferPartitionRangeEnd(partition.name) ?? new Date(0),
-      sizeBytes: Number(partition.sizeBytes ?? 0),
-    })),
+  if (partitions.length === 0) {
+    return { compressed: 0, archived: 0, reclaimedBytes: 0, skipped: 0 };
+  }
+
+  const plan = mapPartitionRowsToPlan(
+    partitions,
     now,
     compressionWindowMonths,
-    retentionWindowMonths,
+    retentionWindowMonths
   );
 
   let reclaimedBytes = 0;
