@@ -5,7 +5,25 @@ import {
   type NftMetadataItem,
 } from "../indexer/nft-metadata";
 
-import { StrKey } from "@stellar/stellar-sdk";
+import { StrKey, xdr } from "@stellar/stellar-sdk";
+import {
+  fetchNftMetadata,
+  NFT_METADATA_SIMULATION_SOURCE,
+} from "../ingester/nft";
+import {
+  getNftMetadata,
+  NFT_EMPTY_METADATA_MAX_AGE_MS,
+  prisma,
+} from "../db";
+import { getRpc } from "../rpc";
+
+jest.mock("../rpc", () => {
+  const actual = jest.requireActual("../rpc");
+  return {
+    ...actual,
+    getRpc: jest.fn(),
+  };
+});
 
 // Built from raw bytes, so it is a valid strkey by construction rather than a
 // hand-typed string with a checksum nobody verified.
@@ -152,5 +170,177 @@ describe("resolveNftMetadataOptions", () => {
     process.env.NFT_METADATA_CONCURRENCY = "3";
     process.env.NFT_METADATA_BUDGET_MS = "2500";
     expect(resolveNftMetadataOptions()).toEqual({ concurrency: 3, budgetMs: 2500 });
+  });
+});
+
+describe("NFT_METADATA_SIMULATION_SOURCE", () => {
+  it("is a valid Ed25519 public key accepted by StrKey", () => {
+    expect(StrKey.isValidEd25519PublicKey(NFT_METADATA_SIMULATION_SOURCE)).toBe(true);
+  });
+});
+
+describe("fetchNftMetadata (#366)", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("returns name and tokenUri when simulated calls succeed (proven without mocking fetchNftMetadata)", async () => {
+    const mockSimulate = jest.fn(async (tx: any) => {
+      const fnName = tx.operations[0].func.invokeContract().functionName().toString();
+      if (fnName === "token_uri") {
+        return {
+          transactionData: "dummy-soroban-data",
+          result: {
+            retval: xdr.ScVal.scvString("https://metadata.example.com/nft/42.json"),
+          },
+        };
+      }
+      if (fnName === "name") {
+        return {
+          transactionData: "dummy-soroban-data",
+          result: {
+            retval: xdr.ScVal.scvString("Wraith Genesis Pass"),
+          },
+        };
+      }
+      return { error: "HostError: Unknown function" };
+    });
+
+    (getRpc as jest.Mock).mockReturnValue({ simulateTransaction: mockSimulate });
+
+    const meta = await fetchNftMetadata(CONTRACT, xdr.ScVal.scvU32(42), "testnet");
+    expect(meta).toEqual({
+      name: "Wraith Genesis Pass",
+      tokenUri: "https://metadata.example.com/nft/42.json",
+    });
+    expect(mockSimulate).toHaveBeenCalledTimes(2);
+  });
+
+  it("returns partial metadata if contract implements only token_uri", async () => {
+    const mockSimulate = jest.fn(async (tx: any) => {
+      const fnName = tx.operations[0].func.invokeContract().functionName().toString();
+      if (fnName === "token_uri") {
+        return {
+          transactionData: "dummy-soroban-data",
+          result: {
+            retval: xdr.ScVal.scvString("ipfs://QmHash42"),
+          },
+        };
+      }
+      return { error: "HostError: Error(Contract, #1)" };
+    });
+
+    (getRpc as jest.Mock).mockReturnValue({ simulateTransaction: mockSimulate });
+
+    const meta = await fetchNftMetadata(CONTRACT, xdr.ScVal.scvU32(42), "testnet");
+    expect(meta).toEqual({
+      tokenUri: "ipfs://QmHash42",
+    });
+  });
+
+  it("distinguishes 'contract has no such function' and returns empty object without throwing", async () => {
+    const mockSimulate = jest.fn(async () => ({
+      error: "HostError: Error(Contract, #1)",
+    }));
+
+    (getRpc as jest.Mock).mockReturnValue({ simulateTransaction: mockSimulate });
+
+    const meta = await fetchNftMetadata(CONTRACT, xdr.ScVal.scvU32(42), "testnet");
+    expect(meta).toEqual({});
+  });
+
+  it("distinguishes 'the call could not be made' and throws on transport failure", async () => {
+    const mockSimulate = jest.fn(async () => {
+      throw new Error("RPC transport failure: ECONNREFUSED 127.0.0.1:8000");
+    });
+
+    (getRpc as jest.Mock).mockReturnValue({ simulateTransaction: mockSimulate });
+
+    await expect(
+      fetchNftMetadata(CONTRACT, xdr.ScVal.scvU32(42), "testnet")
+    ).rejects.toThrow("ECONNREFUSED");
+  });
+});
+
+describe("enrichNftMetadata failure isolation and no-write on error (#366)", () => {
+  it("does not write a row when fetch throws due to transport failure", async () => {
+    const { deps, upserts } = makeDeps({
+      fetch: async () => {
+        throw new Error("RPC network transport error");
+      },
+    });
+
+    const res = await enrichNftMetadata(items(3), deps, { concurrency: 2 });
+    expect(res.stored).toBe(0);
+    expect(res.failed).toBe(3);
+    expect(upserts).toHaveLength(0); // Nothing written
+  });
+
+  it("does not write a row when lookup times out", async () => {
+    const { deps, upserts } = makeDeps({
+      fetch: async () => new Promise(() => {}), // hung promise
+    });
+
+    const res = await enrichNftMetadata(items(2), deps, { concurrency: 2, budgetMs: 50 });
+    expect(res.stored).toBe(0);
+    expect(res.deferred).toBe(2);
+    expect(upserts).toHaveLength(0); // Nothing written
+  });
+});
+
+describe("getNftMetadata empty row retry policy (#366)", () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it("returns cached empty row if fetched recently within max age", async () => {
+    const recentDate = new Date(Date.now() - 3600 * 1000); // 1 hour ago
+    jest.spyOn(prisma.nftMetadata, "findUnique").mockResolvedValueOnce({
+      id: 1,
+      network: "testnet",
+      contractId: CONTRACT,
+      tokenId: "1",
+      name: null,
+      tokenUri: null,
+      fetchedAt: recentDate,
+    } as any);
+
+    const cached = await getNftMetadata(CONTRACT, "1", "testnet");
+    expect(cached).toEqual({ name: null, tokenUri: null });
+  });
+
+  it("returns null for empty row older than 24h max age, triggering retry", async () => {
+    const staleDate = new Date(Date.now() - (NFT_EMPTY_METADATA_MAX_AGE_MS + 1000));
+    jest.spyOn(prisma.nftMetadata, "findUnique").mockResolvedValueOnce({
+      id: 2,
+      network: "testnet",
+      contractId: CONTRACT,
+      tokenId: "2",
+      name: null,
+      tokenUri: null,
+      fetchedAt: staleDate,
+    } as any);
+
+    const cached = await getNftMetadata(CONTRACT, "2", "testnet");
+    expect(cached).toBeNull();
+  });
+
+  it("keeps populated metadata row cached even when older than 24h", async () => {
+    const staleDate = new Date(Date.now() - 48 * 3600 * 1000); // 48 hours ago
+    jest.spyOn(prisma.nftMetadata, "findUnique").mockResolvedValueOnce({
+      id: 3,
+      network: "testnet",
+      contractId: CONTRACT,
+      tokenId: "3",
+      name: "Wraith Genesis Pass",
+      tokenUri: "https://example.com/3.json",
+      fetchedAt: staleDate,
+    } as any);
+
+    const cached = await getNftMetadata(CONTRACT, "3", "testnet");
+    expect(cached).toEqual({
+      name: "Wraith Genesis Pass",
+      tokenUri: "https://example.com/3.json",
+    });
   });
 });
