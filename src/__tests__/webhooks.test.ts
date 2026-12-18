@@ -11,7 +11,18 @@
 import crypto from "crypto";
 import supertest from "supertest";
 import { createApp } from "../api";
-import { signPayload, matchesFilter } from "../workers/webhooks";
+import {
+  signPayload,
+  matchesFilter,
+  sweepDueDeliveries,
+  pruneOldDeliveries,
+  startWebhookWorker,
+  GRACE_PERIOD_MS,
+  RETENTION_DAYS,
+  MAX_CONCURRENT_DELIVERIES,
+  CLAIM_LEASE_MS,
+} from "../workers/webhooks";
+import { transferEmitter } from "../events";
 import type { TransferEvent } from "../events";
 
 // ─── Mock DB + dependencies ───────────────────────────────────────────────────
@@ -26,6 +37,11 @@ jest.mock("../db", () => ({
     webhookDelivery: {
       findMany: jest.fn().mockResolvedValue([]),
       count:    jest.fn().mockResolvedValue(0),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+      findUnique: jest.fn().mockResolvedValue(null),
+      update:     jest.fn().mockResolvedValue({}),
+      create:     jest.fn().mockResolvedValue({ id: 1 }),
     },
     $transaction: jest.fn(async (ops: Promise<unknown>[]) => Promise.all(ops)),
     $queryRaw: jest.fn().mockResolvedValue([{ "?column?": 1 }]),
@@ -59,11 +75,7 @@ jest.mock("../indexer", () => ({
   }),
 }));
 
-// Prevent the webhook worker from starting during API tests
-jest.mock("../workers/webhooks", () => ({
-  ...jest.requireActual("../workers/webhooks"),
-  startWebhookWorker: jest.fn(),
-}));
+
 
 const { prisma } = require("../db");
 
@@ -245,5 +257,235 @@ describe("GET /webhooks/:id/deliveries", () => {
 
     const res = await supertest(app).get("/webhooks/999/deliveries");
     expect(res.status).toBe(404);
+  });
+});
+
+// ─── Webhook worker & retry loop tests (#379) ─────────────────────────────────
+describe("webhook worker retry loop and persistence (#379)", () => {
+  const originalFetch = global.fetch;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    global.fetch = jest.fn().mockResolvedValue({
+      status: 200,
+      ok: true,
+    } as Response);
+  });
+
+  afterAll(() => {
+    global.fetch = originalFetch;
+  });
+
+  it("queries stranded deliveries with attempts=0 older than grace period and retries with attempts>0", async () => {
+    prisma.webhookDelivery.findMany.mockResolvedValueOnce([]);
+
+    await sweepDueDeliveries();
+
+    expect(prisma.webhookDelivery.findMany).toHaveBeenCalledWith({
+      where: {
+        status: "pending",
+        nextRetryAt: { lte: expect.any(Date) },
+        OR: [
+          { attempts: { gt: 0 } },
+          { attempts: 0, createdAt: { lte: expect.any(Date) } },
+        ],
+      },
+      take: 50,
+      orderBy: { nextRetryAt: "asc" },
+    });
+
+    // Validate that the grace period cutoff is approximately now - GRACE_PERIOD_MS
+    const callArgs = prisma.webhookDelivery.findMany.mock.calls[0][0];
+    const cutoff = callArgs.where.OR[1].attempts === 0 ? callArgs.where.OR[1].createdAt.lte : null;
+    expect(cutoff).toBeInstanceOf(Date);
+    const diffMs = Date.now() - cutoff.getTime();
+    expect(diffMs).toBeGreaterThanOrEqual(GRACE_PERIOD_MS - 5000);
+    expect(diffMs).toBeLessThanOrEqual(GRACE_PERIOD_MS + 5000);
+  });
+
+  it("delivers a stranded delivery (attempts=0, createdAt > 60s ago)", async () => {
+    const strandedDate = new Date(Date.now() - 120_000);
+    const strandedDelivery = {
+      id: 42,
+      subscriptionId: 1,
+      payload: { test: "data" },
+      status: "pending",
+      attempts: 0,
+      nextRetryAt: strandedDate,
+      createdAt: strandedDate,
+      subscription: {
+        id: 1,
+        active: true,
+        url: "https://example.com/webhook",
+        secret: "s3cr3t",
+      },
+    };
+
+    prisma.webhookDelivery.findMany.mockResolvedValueOnce([strandedDelivery]);
+    prisma.webhookDelivery.updateMany.mockResolvedValueOnce({ count: 1 });
+    prisma.webhookDelivery.findUnique.mockResolvedValueOnce(strandedDelivery);
+    prisma.webhookDelivery.update.mockResolvedValueOnce({ ...strandedDelivery, status: "success", attempts: 1 });
+
+    const count = await sweepDueDeliveries();
+
+    expect(count).toBe(1);
+    expect(prisma.webhookDelivery.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 42,
+        status: "pending",
+        nextRetryAt: strandedDate,
+      },
+      data: {
+        nextRetryAt: expect.any(Date),
+      },
+    });
+    expect(global.fetch).toHaveBeenCalledWith(
+      "https://example.com/webhook",
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({
+          "Content-Type": "application/json",
+          "X-Wraith-Delivery": "42",
+        }),
+      })
+    );
+  });
+
+  it("prevents double-dispatch across concurrent sweeps via optimistic claim", async () => {
+    const delivery = {
+      id: 101,
+      subscriptionId: 1,
+      payload: { event: "transfer" },
+      status: "pending",
+      attempts: 1,
+      nextRetryAt: new Date(Date.now() - 1000),
+      createdAt: new Date(Date.now() - 120_000),
+      subscription: {
+        id: 1,
+        active: true,
+        url: "https://example.com/webhook",
+        secret: "s3cr3t",
+      },
+    };
+
+    // Both sweeps discover the same pending delivery
+    prisma.webhookDelivery.findMany.mockResolvedValue([delivery]);
+
+    // Sweep 1 successfully claims the row; Sweep 2 fails because nextRetryAt changed
+    prisma.webhookDelivery.updateMany
+      .mockResolvedValueOnce({ count: 1 }) // sweep 1 claims
+      .mockResolvedValueOnce({ count: 0 }); // sweep 2 rejected
+
+    prisma.webhookDelivery.findUnique.mockResolvedValue(delivery);
+    prisma.webhookDelivery.update.mockResolvedValue({ ...delivery, status: "success", attempts: 2 });
+
+    const [sweep1Result, sweep2Result] = await Promise.all([
+      sweepDueDeliveries(),
+      sweepDueDeliveries(),
+    ]);
+
+    expect(sweep1Result).toBe(1);
+    expect(sweep2Result).toBe(0);
+    // fetch should only have been called once for this delivery
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("limits sweep dispatch concurrency to MAX_CONCURRENT_DELIVERIES", async () => {
+    const items = Array.from({ length: 12 }, (_, i) => ({
+      id: i + 1,
+      subscriptionId: 1,
+      payload: { id: i + 1 },
+      status: "pending",
+      attempts: 1,
+      nextRetryAt: new Date(Date.now() - 5000),
+      createdAt: new Date(Date.now() - 120_000),
+      subscription: {
+        id: 1,
+        active: true,
+        url: `https://example.com/webhook/${i + 1}`,
+        secret: "sec",
+      },
+    }));
+
+    prisma.webhookDelivery.findMany.mockResolvedValueOnce(items);
+    prisma.webhookDelivery.updateMany.mockResolvedValue({ count: 1 });
+    items.forEach((item) => {
+      prisma.webhookDelivery.findUnique.mockResolvedValueOnce(item);
+    });
+
+    let currentConcurrency = 0;
+    let maxObservedConcurrency = 0;
+
+    (global.fetch as jest.Mock).mockImplementation(async () => {
+      currentConcurrency++;
+      if (currentConcurrency > maxObservedConcurrency) {
+        maxObservedConcurrency = currentConcurrency;
+      }
+      // simulate network delay
+      await new Promise((r) => setTimeout(r, 20));
+      currentConcurrency--;
+      return { status: 200, ok: true };
+    });
+
+    const count = await sweepDueDeliveries();
+
+    expect(count).toBe(12);
+    expect(maxObservedConcurrency).toBeLessThanOrEqual(MAX_CONCURRENT_DELIVERIES);
+    expect(maxObservedConcurrency).toBeGreaterThan(0);
+  });
+});
+
+describe("pruneOldDeliveries (#379)", () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it("deletes finished (success and failed) deliveries older than RETENTION_DAYS", async () => {
+    prisma.webhookDelivery.deleteMany.mockResolvedValueOnce({ count: 15 });
+
+    const deleted = await pruneOldDeliveries(7);
+
+    expect(deleted).toBe(15);
+    expect(prisma.webhookDelivery.deleteMany).toHaveBeenCalledWith({
+      where: {
+        status: { in: ["success", "failed"] },
+        createdAt: { lte: expect.any(Date) },
+      },
+    });
+
+    // Cutoff date must be ~7 days ago
+    const callArgs = prisma.webhookDelivery.deleteMany.mock.calls[0][0];
+    const cutoff = callArgs.where.createdAt.lte;
+    const daysDiff = (Date.now() - cutoff.getTime()) / (1000 * 60 * 60 * 24);
+    expect(daysDiff).toBeCloseTo(7, 0);
+  });
+
+  it("never deletes pending deliveries during pruning", async () => {
+    prisma.webhookDelivery.deleteMany.mockResolvedValueOnce({ count: 0 });
+
+    await pruneOldDeliveries(RETENTION_DAYS);
+
+    const callArgs = prisma.webhookDelivery.deleteMany.mock.calls[0][0];
+    expect(callArgs.where.status).toEqual({ in: ["success", "failed"] });
+    expect(callArgs.where.status.in).not.toContain("pending");
+  });
+});
+
+describe("startWebhookWorker lifecycle (#379)", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("returns a stop function that unregisters the transfer:new listener and clears timer", () => {
+    const initialListeners = transferEmitter.listenerCount("transfer:new");
+
+    const stopWorker = startWebhookWorker();
+
+    expect(transferEmitter.listenerCount("transfer:new")).toBe(initialListeners + 1);
+    expect(typeof stopWorker).toBe("function");
+    expect(typeof stopWorker.stop).toBe("function");
+
+    // Cleanly stop worker
+    stopWorker.stop();
+
+    expect(transferEmitter.listenerCount("transfer:new")).toBe(initialListeners);
   });
 });
