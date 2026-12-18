@@ -12,6 +12,8 @@ import { tombstoneExpiredContracts } from "./indexer/tombstones";
 import { createSourceSwitcherWithConfig, type SourceSwitcher } from "./indexer/sources";
 import { currentNetwork, enabledNetworks, resolveNetwork, type Network } from "./network";
 import { ledgersIndexedTotal, lastIndexedLedger } from "./metrics";
+import { parseContractList } from "./indexer/contracts";
+export { parseContractList } from "./indexer/contracts";
 
 // ─── NFT Contract IDs ─────────────────────────────────────────────────────────
 /**
@@ -20,13 +22,15 @@ import { ledgersIndexedTotal, lastIndexedLedger } from "./metrics";
  */
 export function resolveNftContractIds(network?: Network): string[] {
   const suffix = resolveNetwork(network).toUpperCase();
+  const perNetVar = `NFT_CONTRACT_IDS_${suffix}`;
+  const varName = process.env[perNetVar]?.trim() ? perNetVar : "NFT_CONTRACT_IDS";
   // `||`, not `??`: .env.example declares the per-network vars as empty
   // placeholders, and an empty string must fall through to the shared var
   // rather than shadow it. `??` only skips undefined, so copying the example
   // file would silently blank the watch list.
   const raw =
-    process.env[`NFT_CONTRACT_IDS_${suffix}`] || process.env.NFT_CONTRACT_IDS || "";
-  return raw.split(",").map((s) => s.trim()).filter(Boolean);
+    process.env[perNetVar] || process.env.NFT_CONTRACT_IDS || "";
+  return parseContractList(raw, varName);
 }
 
 // ─── SAC Contract IDs ─────────────────────────────────────────────────────────
@@ -61,19 +65,26 @@ export const DEFAULT_XLM_SAC_TESTNET =
 export function resolveSacContractIds(network?: Network): string[] {
   const net = resolveNetwork(network);
   const suffix = net.toUpperCase();
+  const perNetVar = `SAC_CONTRACT_IDS_${suffix}`;
 
-  const raw =
-    process.env[`SAC_CONTRACT_IDS_${suffix}`] ||
-    process.env.SAC_CONTRACT_IDS ||
-    process.env.CONTRACT_IDS ||
-    "";
+  let varName = "SAC_CONTRACT_IDS";
+  let raw = "";
 
-  const ids = raw
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
+  if (process.env[perNetVar]?.trim()) {
+    varName = perNetVar;
+    raw = process.env[perNetVar]!;
+  } else if (process.env.SAC_CONTRACT_IDS?.trim()) {
+    varName = "SAC_CONTRACT_IDS";
+    raw = process.env.SAC_CONTRACT_IDS;
+  } else if (process.env.CONTRACT_IDS?.trim()) {
+    varName = "CONTRACT_IDS";
+    raw = process.env.CONTRACT_IDS;
+  }
 
-  if (ids.length > 0) {
+  const hasExplicit = Boolean(raw.trim());
+  const ids = parseContractList(raw, varName);
+
+  if (hasExplicit) {
     return ids;
   }
 

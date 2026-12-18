@@ -80,7 +80,14 @@ const { stub, calls, raw } = recorder();
 
 // Imported after the stub is installed — db.ts binds its client at module load.
 import * as db from "../db";
-import { currentNetwork, isNetwork, parseNetwork, resolveNetwork } from "../network";
+import {
+  currentNetwork,
+  enabledNetworks,
+  isNetwork,
+  parseNetwork,
+  resolveNetwork,
+  unrecognisedNetworks,
+} from "../network";
 
 /** The `where` of the last recorded call against `model`. */
 function lastWhere(model: string, op?: string): AnyRecord {
@@ -112,6 +119,26 @@ beforeEach(() => {
 describe("network resolution", () => {
   it("defaults to testnet when STELLAR_NETWORK is unset", () => {
     expect(currentNetwork()).toBe("testnet");
+  });
+
+  it("reports no unrecognised networks when NETWORKS is unset or valid", () => {
+    delete process.env.NETWORKS;
+    expect(unrecognisedNetworks()).toEqual([]);
+
+    process.env.NETWORKS = "testnet,mainnet";
+    expect(unrecognisedNetworks()).toEqual([]);
+  });
+
+  it("reports typos in NETWORKS and keeps enabledNetworks silent and running valid networks", () => {
+    process.env.NETWORKS = "testnet,mainet";
+    expect(unrecognisedNetworks()).toEqual(["mainet"]);
+    expect(enabledNetworks()).toEqual(["testnet"]);
+  });
+
+  it("trims whitespace, drops empties, and deduplicates unrecognised networks", () => {
+    process.env.NETWORKS = "  testnet , , invalid_net , invalid_net  ";
+    expect(unrecognisedNetworks()).toEqual(["invalid_net"]);
+    expect(enabledNetworks()).toEqual(["testnet"]);
   });
 
   it("reads STELLAR_NETWORK, case-insensitively and trimmed", () => {
