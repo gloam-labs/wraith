@@ -693,6 +693,23 @@ export function createNgnRouter(
     }
   });
 
+  // ── Availability gate ──────────────────────────────────────────────────────
+
+  /**
+   * Are the naira rails switched on in this deployment?
+   *
+   * An availability gate matching `/offramp/availability`: answers `{"available": true}`
+   * without contacting Linq, costing none of the shared provider rate allowance.
+   *
+   * Gated by the two router middlewares above: returns 503 `not_configured` if
+   * `LINQ_API_KEY` is missing, and 400 `mainnet_only` if queried on any network other
+   * than mainnet.
+   */
+  router.get("/availability", (_req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ available: true });
+  });
+
   // ── Customer provisioning ──────────────────────────────────────────────────
 
   /**

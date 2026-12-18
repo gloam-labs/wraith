@@ -51,6 +51,26 @@ Without `LINQ_API_KEY`, `/ngn` returns **`503`**, not `500`:
 That is what a client gating a CTA needs to hear, and it is true of any build
 without the secret.
 
+### GET /ngn/availability — the gate
+
+```
+GET /ngn/availability  → 200 { available: true }    naira rails are enabled here
+                         503 { error, code: "not_configured" }   no Linq key here
+                         400 { error, code: "mainnet_only" }     not on mainnet
+```
+
+This is what a client should call when it wants to know whether to show naira
+rail CTAs (onramp or bills). It matches `GET /offramp/availability` in shape and
+makes **no provider call**, so it spends none of the rate allowance every user
+shares.
+
+It exists because the mobile client was probing `GET /ngn/onramp/rate?coin=usdc`
+as a health check, which cost a provider call and spent rate limits on a question
+needing no provider at all.
+
+The answer is served with `Cache-Control: no-store`, so a 200 cached before a
+rollback cannot keep offering a tile whose routes now 503.
+
 ### Addresses are classic `G…`, never the smart-wallet contract
 
 Linq pays by classic operation, and **a classic payment cannot name a contract as

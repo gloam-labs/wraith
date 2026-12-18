@@ -47,6 +47,7 @@ import {
   binaryExportResponseSchema,
   linqWebhookAckResponseSchema,
   offrampAvailabilityResponseSchema,
+  ngnAvailabilityResponseSchema,
   offrampRateQuerySchema,
   offrampRateResponseSchema,
   offrampVerifyBankBodySchema,
@@ -670,6 +671,26 @@ registry.registerPath({
     // No 502: nothing here reaches the provider. 503 is the answer a client
     // hides its cash-out CTA on, so it is the one that has to be documented.
     503: { description: "Offramp not configured on this deployment", content: { "application/json": { schema: railErrorResponseSchema } } },
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/ngn/availability",
+  summary: "Are naira rails enabled on this deployment",
+  description:
+    internalDescription +
+    " Answers the availability question without calling Linq: it makes no provider call, so it costs none of the shared rate allowance.",
+  "x-internal": true,
+  responses: {
+    200: {
+      description: "OK",
+      content: { "application/json": { schema: ngnAvailabilityResponseSchema } },
+    },
+    400: { description: "Bad Request (e.g. not on mainnet)", content: { "application/json": { schema: railErrorResponseSchema } } },
+    404: { description: "Not Found", content: { "application/json": { schema: railErrorResponseSchema } } },
+    500: { description: "Internal Server Error", content: { "application/json": { schema: railErrorResponseSchema } } },
+    503: { description: "Naira rails not configured on this deployment", content: { "application/json": { schema: railErrorResponseSchema } } },
   },
 });
 

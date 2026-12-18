@@ -721,6 +721,13 @@ export const offrampAvailabilityResponseSchema = z.object({
   available: z.literal(true),
 });
 
+/**
+ * Availability response schema for `/ngn/availability`, matching `/offramp/availability`.
+ */
+export const ngnAvailabilityResponseSchema = z.object({
+  available: z.literal(true),
+});
+
 export const offrampRateQuerySchema = z
   .object({
     /**

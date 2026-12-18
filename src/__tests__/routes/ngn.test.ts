@@ -114,6 +114,36 @@ describe("mainnet gate", () => {
   });
 });
 
+describe("GET /ngn/availability", () => {
+  it("answers without touching any provider endpoint", async () => {
+    const res = await mainnet(request(makeApp()).get("/ngn/availability"));
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ available: true });
+    expect(getSellRate).not.toHaveBeenCalled();
+    expect(getOnrampRate).not.toHaveBeenCalled();
+  });
+
+  it("is never cached, because a stale 200 keeps offering a tile that 503s", async () => {
+    const res = await mainnet(request(makeApp()).get("/ngn/availability"));
+    expect(res.headers["cache-control"]).toBe("no-store");
+  });
+
+  it("says so when this deployment has no Linq key (503)", async () => {
+    delete process.env.LINQ_API_KEY;
+    const res = await mainnet(request(makeApp()).get("/ngn/availability"));
+    expect(res.status).toBe(503);
+    expect(res.body.error).toMatch(/not configured/i);
+    expect(res.body.code).toBe("not_configured");
+  });
+
+  it("refuses when called on testnet (400)", async () => {
+    const res = await request(makeApp()).get("/ngn/availability").set("x-network", "testnet");
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe("mainnet_only");
+    expect(getOnrampRate).not.toHaveBeenCalled();
+  });
+});
+
 describe("contract addresses are refused wherever Linq would pay to one", () => {
   // Linq pays by classic operation, and a classic payment cannot name a
   // contract as its destination. The receive screen made this mistake once.
