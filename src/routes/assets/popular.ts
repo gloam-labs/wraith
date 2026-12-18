@@ -5,10 +5,10 @@ import { popularAssetsQuerySchema } from "../../openapi/schemas";
 import { requestNetwork } from "../../middleware/network";
 import { getCachedTokenDecimals } from "../../tokenCache";
 
-const VALID_WINDOWS = new Set(["1h", "24h", "7d"]);
-const VALID_SORT_BY = new Set(["transfers", "volume"]);
+export const VALID_WINDOWS = new Set(["1h", "24h", "7d"]);
+export const VALID_SORT_BY = new Set(["transfers", "volume"]);
 
-function windowToDate(window: string): Date {
+export function windowToDate(window: string): Date {
   const now = new Date();
   switch (window) {
     case "1h":
@@ -18,7 +18,7 @@ function windowToDate(window: string): Date {
     case "7d":
       return new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
     default:
-      return new Date(now.getTime() - 24 * 60 * 60 * 1000);
+      throw new Error(`Invalid window: "${window}". Must be one of: ${Array.from(VALID_WINDOWS).join(", ")}`);
   }
 }
 
@@ -29,6 +29,24 @@ export function createPopularAssetsRouter(): Router {
     "/popular",
     async (req: Request, res: Response, next: NextFunction) => {
       try {
+        const rawWindow = req.query.window;
+        if (rawWindow !== undefined && !VALID_WINDOWS.has(String(rawWindow))) {
+          res.status(400).json({
+            error: `window must be one of: ${Array.from(VALID_WINDOWS).join(", ")}`,
+            code: "invalid_request",
+          });
+          return;
+        }
+
+        const rawBy = req.query.by;
+        if (rawBy !== undefined && !VALID_SORT_BY.has(String(rawBy))) {
+          res.status(400).json({
+            error: `by must be one of: ${Array.from(VALID_SORT_BY).join(", ")}`,
+            code: "invalid_request",
+          });
+          return;
+        }
+
         const parsed = parseOr400(popularAssetsQuerySchema, req.query, res);
         if (!parsed) return;
         const { window, by, limit, offset } = parsed;
