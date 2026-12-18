@@ -6,4 +6,4 @@
  */
 import { main } from "../src/schemaAdditiveGuard";
 
-main();
+main(process.env.GITHUB_STEP_SUMMARY);

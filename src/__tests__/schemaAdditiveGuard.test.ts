@@ -169,7 +169,7 @@ Error: An error occurred while running the push query:
         consentedUniqueConstraints: false,
       };
 
-      writeGithubStepSummary(report);
+      writeGithubStepSummary(report, tmpSummaryFile);
       const content = fs.readFileSync(tmpSummaryFile, "utf8");
       expect(content).toContain("## ✅ Schema Change Verified (Additive)");
       expect(content).toContain("Zero-Downtime Guarantee");
@@ -185,7 +185,7 @@ Error: An error occurred while running the push query:
         consentedUniqueConstraints: false,
       };
 
-      writeGithubStepSummary(report);
+      writeGithubStepSummary(report, tmpSummaryFile);
       const content = fs.readFileSync(tmpSummaryFile, "utf8");
       expect(content).toContain("## ❌ Non-Additive Schema Change Refused");
       expect(content).toContain("You are about to drop the column `amountNGN`");

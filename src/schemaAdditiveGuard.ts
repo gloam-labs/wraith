@@ -86,8 +86,7 @@ export function runAdditiveSchemaCheck(): SchemaCheckReport {
   };
 }
 
-export function writeGithubStepSummary(report: SchemaCheckReport): void {
-  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+export function writeGithubStepSummary(report: SchemaCheckReport, summaryPath?: string): void {
   if (!summaryPath) return;
 
   try {
@@ -136,9 +135,9 @@ export function writeGithubStepSummary(report: SchemaCheckReport): void {
   }
 }
 
-export function main(): void {
+export function main(summaryPath?: string): void {
   const report = runAdditiveSchemaCheck();
-  writeGithubStepSummary(report);
+  writeGithubStepSummary(report, summaryPath);
 
   if (!report.ok) {
     process.exit(1);
