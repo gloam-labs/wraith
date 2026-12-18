@@ -126,6 +126,28 @@ balance can differ from the on-chain balance.
 
 Options: `wraith.WithHTTPClient(*http.Client)` and `wraith.WithHeader(k, v)`.
 
+## Errors
+
+When the API returns a non-2xx status code, methods return a `*wraith.APIError`:
+
+```go
+var apiErr *wraith.APIError
+if errors.As(err, &apiErr) {
+	fmt.Printf("HTTP status: %d\n", apiErr.StatusCode)
+	fmt.Printf("Error message: %s\n", apiErr.Message)
+	fmt.Printf("Error code: %s\n", apiErr.Code) // e.g. "not_found", "veil_rate_limited", or ""
+	if apiErr.RetryAfter > 0 {
+		fmt.Printf("Retry after: %v\n", apiErr.RetryAfter)
+	}
+}
+```
+
+Fields on `wraith.APIError`:
+- `StatusCode int`: HTTP status code (e.g. 400, 404, 429, 500).
+- `Message string`: Human-readable error message from the API or raw response body.
+- `Code string`: Stable machine-readable error code (e.g. `"invalid_network"`, `"not_found"`, `"veil_rate_limited"`), or empty (`""`) when absent.
+- `RetryAfter time.Duration`: Parsed delay from the `Retry-After` header (e.g. on 429), or 0 if omitted.
+
 ## Coverage
 
 What the Go client reaches today, against the whole API. `✅` the group in full,
@@ -151,9 +173,9 @@ The full table — every client, and why each gap is open or deliberate — is
 [docs/client-coverage.md](../../docs/client-coverage.md). Change this row and
 that row in the same PR.
 
-Two per-client gaps sit outside that table because they are about how the calls
+One per-client gap sits outside that table because it is about how the calls
 behave, not which routes exist: the client cannot select a network or filter a
-summary (#412), and it drops the API's error code (#410).
+summary (#412).
 
 ## Development
 

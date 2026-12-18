@@ -84,13 +84,35 @@ The full table — every client, and why each gap is open or deliberate — is
 that row in the same PR.
 
 Every method here reads the deployment's default network: there is no way to ask
-for the other one (#411), and the error code the API returns is dropped (#410).
+for the other one (#411).
 
 All responses are returned as typed dataclasses (`Transfer`, `TransferPage`,
 `AccountSummary`, `AssetHolding`, `PopularAssets`, `PopularAsset`, `Status`,
 `NftTransfer`, `NftTransferPage`, `NftOwner`, `NftMetadata`,
 `WebhookSubscription`, `WebhookSubscriptionList`, `WebhookDelivery`,
 `WebhookDeliveryList`). Non-2xx responses raise `WraithAPIError`.
+
+## Errors
+
+When the API returns a non-2xx status code, methods raise `WraithAPIError`:
+
+```python
+from wraith import WraithAPIError
+
+try:
+    client.incoming_transfers("GBAD...")
+except WraithAPIError as err:
+    print(err.status_code)  # e.g. 404, 429
+    print(err.message)      # human-readable message or raw response text
+    print(err.code)         # e.g. "not_found", "veil_rate_limited", or None
+    print(err.retry_after)  # seconds to wait (int), or None
+```
+
+Attributes on `WraithAPIError`:
+- `status_code (int)`: HTTP status code returned by the API.
+- `message (str)`: Error message from the API's JSON response or raw body text.
+- `code (Optional[str])`: Stable machine-readable error code (e.g. `"invalid_network"`, `"veil_rate_limited"`), or `None` if absent.
+- `retry_after (Optional[int])`: Duration in seconds from the `Retry-After` response header, or `None` if omitted.
 
 ## Development
 
