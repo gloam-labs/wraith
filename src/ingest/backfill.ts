@@ -42,6 +42,9 @@ export interface Chunk {
 }
 
 export function chunkRange(from: number, to: number, chunkSize: number): Chunk[] {
+  if (!Number.isSafeInteger(chunkSize) || chunkSize < 1) {
+    throw new Error(`chunkSize must be a whole number of at least 1 (got ${chunkSize}).`);
+  }
   if (from >= to) return [];
   const chunks: Chunk[] = [];
   for (let i = from; i < to; i += chunkSize) {
@@ -140,6 +143,22 @@ export async function runBackfill(options: BackfillOptions): Promise<void> {
     force,
     notifyLive = false,
   } = options;
+
+  if (!Number.isSafeInteger(fromLedger) || fromLedger < 1) {
+    throw new Error(`fromLedger must be a whole number of at least 1 (got ${fromLedger}).`);
+  }
+  if (!Number.isSafeInteger(toLedger) || toLedger < 1) {
+    throw new Error(`toLedger must be a whole number of at least 1 (got ${toLedger}).`);
+  }
+  if (fromLedger >= toLedger) {
+    throw new Error(`fromLedger must be less than toLedger (got fromLedger=${fromLedger}, toLedger=${toLedger}).`);
+  }
+  if (!Number.isSafeInteger(chunkSize) || chunkSize < 1) {
+    throw new Error(`chunkSize must be a whole number of at least 1 (got ${chunkSize}).`);
+  }
+  if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
+    throw new Error(`concurrency must be a whole number of at least 1 (got ${concurrency}).`);
+  }
 
   if (options.network !== undefined && !isNetwork(options.network)) {
     throw new Error(

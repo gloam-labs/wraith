@@ -48,6 +48,81 @@ export function parseArgs(argv: string[]): Record<string, string | number | bool
   return args;
 }
 
+export const MAX_CONCURRENCY = 64;
+
+export interface BackfillCliArgs {
+  from: number;
+  to: number;
+  chunkSize?: number;
+  concurrency?: number;
+  force: boolean;
+  network?: Network;
+  contracts?: string[];
+}
+
+function formatFlagValue(val: unknown): string {
+  if (val === true) return "(missing value)";
+  if (typeof val === "number") return String(val);
+  return JSON.stringify(String(val));
+}
+
+export function validateIntegerFlag(
+  flag: string,
+  value: unknown,
+  options?: { min?: number; max?: number },
+): number {
+  const min = options?.min ?? 1;
+  const max = options?.max;
+  const shown = formatFlagValue(value);
+
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min) {
+    throw new Error(`--${flag} must be a whole number of at least ${min} (got ${shown}).`);
+  }
+
+  if (max !== undefined && value > max) {
+    throw new Error(`--${flag} must be at most ${max} (got ${shown}).`);
+  }
+
+  return value;
+}
+
+export function validateBackfillArgs(
+  args: Record<string, string | number | boolean>,
+): BackfillCliArgs {
+  if (args.from === undefined || args.to === undefined) {
+    throw new Error("--from and --to are required.");
+  }
+
+  const from = validateIntegerFlag("from", args.from, { min: 1 });
+  const to = validateIntegerFlag("to", args.to, { min: 1 });
+
+  if (from >= to) {
+    throw new Error(`--from must be less than --to (got --from ${from}, --to ${to}).`);
+  }
+
+  let chunkSize: number | undefined;
+  if (args["chunk-size"] !== undefined) {
+    chunkSize = validateIntegerFlag("chunk-size", args["chunk-size"], { min: 1 });
+  }
+
+  let concurrency: number | undefined;
+  if (args.concurrency !== undefined) {
+    concurrency = validateIntegerFlag("concurrency", args.concurrency, { min: 1, max: MAX_CONCURRENCY });
+  }
+
+  const { network, contracts } = resolveCliBackfillFlags(args);
+
+  return {
+    from,
+    to,
+    chunkSize,
+    concurrency,
+    force: args.force === true,
+    network,
+    contracts,
+  };
+}
+
 export function resolveCliBackfillFlags(
   args: Record<string, string | number | boolean>,
 ): { network?: Network; contracts?: string[] } {
@@ -85,11 +160,6 @@ async function cmdBackfill(
   contracts: string[] | undefined,
   signal: AbortSignal,
 ): Promise<void> {
-  if (fromLedger >= toLedger) {
-    console.error("ERROR: --from must be less than --to.\n");
-    process.exit(1);
-  }
-
   await runBackfill({
     fromLedger,
     toLedger,
@@ -102,8 +172,8 @@ async function cmdBackfill(
   });
 }
 
-async function main(): Promise<void> {
-  const [cmd, ...rest] = process.argv.slice(2);
+export async function main(argv: string[] = process.argv.slice(2)): Promise<void> {
+  const [cmd, ...rest] = argv;
 
   switch (cmd) {
     case "backfill": {
@@ -112,19 +182,9 @@ async function main(): Promise<void> {
       process.on("SIGTERM", () => { console.log("\n[cli] SIGTERM received — draining…"); stop.abort(); });
 
       const args = parseArgs(rest);
-      const fromLedger = args.from as number | undefined;
-      const toLedger = args.to as number | undefined;
-
-      if (fromLedger === undefined || toLedger === undefined) {
-        console.error("ERROR: --from and --to are required.\n");
-        console.error(USAGE);
-        process.exit(1);
-      }
-
-      let network: Network | undefined;
-      let contracts: string[] | undefined;
+      let validated: BackfillCliArgs;
       try {
-        ({ network, contracts } = resolveCliBackfillFlags(args));
+        validated = validateBackfillArgs(args);
       } catch (err) {
         console.error(`ERROR: ${(err as Error).message}\n`);
         console.error(USAGE);
@@ -132,13 +192,13 @@ async function main(): Promise<void> {
       }
 
       await cmdBackfill(
-        fromLedger,
-        toLedger,
-        (args["chunk-size"] as number) || undefined,
-        (args.concurrency as number) || undefined,
-        args.force === true,
-        network,
-        contracts,
+        validated.from,
+        validated.to,
+        validated.chunkSize,
+        validated.concurrency,
+        validated.force,
+        validated.network,
+        validated.contracts,
         stop.signal,
       );
       break;
