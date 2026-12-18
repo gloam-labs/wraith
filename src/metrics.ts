@@ -688,6 +688,45 @@ export function setDiscordOldestUncheckedAge(seconds: number): void {
   discordOldestUncheckedAgeSeconds.set(Math.max(0, seconds));
 }
 
+export type OhlcBucket = "1m" | "1h" | "1d";
+export type OhlcRefreshOutcome = "ok" | "failed";
+
+/**
+ * OHLC candle refresh attempts, by bucket and outcome.
+ *
+ * Reported per bucket (1m, 1h, 1d) and outcome (ok, failed) so dashboards can
+ * distinguish a total outage from a single failing view.
+ */
+export const ohlcRefreshTotal = new Counter({
+  name: "ohlc_refresh_total",
+  help: "OHLC candle refresh attempts, by bucket and outcome",
+  labelNames: ["bucket", "outcome"] as const,
+  registers: [registry],
+});
+
+/**
+ * Timestamp of the last successful OHLC candle refresh per bucket.
+ *
+ * A gauge storing the Unix timestamp in seconds of the most recent successful
+ * refresh for each bucket.
+ */
+export const ohlcLastSuccessSeconds = new Gauge({
+  name: "ohlc_last_success_seconds",
+  help: "Unix timestamp in seconds of the last successful OHLC candle refresh by bucket",
+  labelNames: ["bucket"] as const,
+  registers: [registry],
+});
+
+/** Record an OHLC candle refresh outcome. */
+export function recordOhlcRefresh(bucket: OhlcBucket, outcome: OhlcRefreshOutcome): void {
+  ohlcRefreshTotal.inc({ bucket, outcome });
+}
+
+/** Set the timestamp of the last successful OHLC candle refresh for a bucket. */
+export function setOhlcLastSuccess(bucket: OhlcBucket, timestampSeconds: number = Math.floor(Date.now() / 1000)): void {
+  ohlcLastSuccessSeconds.set({ bucket }, timestampSeconds);
+}
+
 /** Serialize the registry in Prometheus text exposition format. */
 export function renderMetrics(): Promise<string> {
   return registry.metrics();
