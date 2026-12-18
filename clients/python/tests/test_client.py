@@ -405,3 +405,144 @@ def test_api_error_raises(client):
 def test_base_url_required():
     with pytest.raises(ValueError):
         WraithClient("")
+
+
+# ── Network & Headers Tests (#411) ──────────────────────────────────────────
+
+
+@responses.activate
+def test_network_default_on_constructor():
+    responses.add(
+        responses.GET,
+        f"{BASE}/transfers/incoming/GABC",
+        json={"transfers": []},
+        status=200,
+    )
+    responses.add(
+        responses.GET,
+        f"{BASE}/status",
+        json={"status": "ok"},
+        status=200,
+    )
+
+    with WraithClient(BASE, network="testnet") as client:
+        client.incoming_transfers("GABC")
+        req1 = responses.calls[0].request
+        assert "network=testnet" in req1.url
+
+        client.status()
+        req2 = responses.calls[1].request
+        assert "network=testnet" in req2.url
+
+
+@responses.activate
+def test_network_per_call_override():
+    responses.add(
+        responses.GET,
+        f"{BASE}/transfers/incoming/GABC",
+        json={"transfers": []},
+        status=200,
+    )
+
+    with WraithClient(BASE, network="testnet") as client:
+        # Override default "testnet" with "mainnet" on the method call
+        client.incoming_transfers("GABC", network="mainnet")
+        req = responses.calls[0].request
+        assert "network=mainnet" in req.url
+        assert "network=testnet" not in req.url
+
+
+@responses.activate
+def test_no_network_sends_no_parameter():
+    responses.add(
+        responses.GET,
+        f"{BASE}/transfers/incoming/GABC",
+        json={"transfers": []},
+        status=200,
+    )
+    responses.add(
+        responses.GET,
+        f"{BASE}/status",
+        json={"status": "ok"},
+        status=200,
+    )
+
+    with WraithClient(BASE) as client:
+        client.incoming_transfers("GABC")
+        req1 = responses.calls[0].request
+        assert "network=" not in req1.url
+
+        client.status()
+        req2 = responses.calls[1].request
+        assert "network=" not in req2.url
+
+
+def test_invalid_network_constructor_raises_value_error():
+    with pytest.raises(ValueError) as exc:
+        WraithClient(BASE, network="invalid_network")
+    assert "Invalid network" in str(exc.value)
+
+    with pytest.raises(ValueError) as exc2:
+        WraithClient(BASE, network="ropsten")
+    assert "Invalid network" in str(exc2.value)
+
+
+@responses.activate
+def test_invalid_network_per_call_raises_before_request():
+    with WraithClient(BASE, network="testnet") as client:
+        with pytest.raises(ValueError) as exc:
+            client.incoming_transfers("GABC", network="not_a_network")
+        assert "Invalid network" in str(exc.value)
+        # Ensure zero network requests were made
+        assert len(responses.calls) == 0
+
+
+@responses.activate
+def test_constructor_custom_headers():
+    responses.add(
+        responses.GET,
+        f"{BASE}/status",
+        json={"status": "ok"},
+        status=200,
+    )
+
+    headers = {"X-Client-Tag": "custom-bot", "Authorization": "Bearer token123"}
+    with WraithClient(BASE, headers=headers) as client:
+        client.status()
+        req = responses.calls[0].request
+        assert req.headers["X-Client-Tag"] == "custom-bot"
+        assert req.headers["Authorization"] == "Bearer token123"
+
+
+@responses.activate
+def test_network_on_post_and_delete_webhooks():
+    responses.add(
+        responses.POST,
+        f"{BASE}/webhooks",
+        json={"id": 99, "url": "https://example.com"},
+        status=201,
+    )
+    responses.add(
+        responses.DELETE,
+        f"{BASE}/webhooks/99",
+        status=204,
+    )
+
+    with WraithClient(BASE, network="testnet") as client:
+        # Default network applies to POST and DELETE
+        client.create_webhook("https://example.com")
+        req_post = responses.calls[0].request
+        assert "network=testnet" in req_post.url
+
+        # Override on delete
+        client.delete_webhook(99, network="mainnet")
+        req_del = responses.calls[1].request
+        assert "network=mainnet" in req_del.url
+
+
+def test_transfer_params_supports_network():
+    params = WraithClient._transfer_params(
+        "CSAC", "XLM", "transfer", 10, 20, "2026-01-01", "2026-01-02", 50, 0, "cur-1", network="mainnet"
+    )
+    assert params["network"] == "mainnet"
+
