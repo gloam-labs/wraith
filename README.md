@@ -1625,6 +1625,7 @@ these routes are live and called by the wallet today.
 |----------|-------|
 | `POST /webhooks/linq` | Signature-verified payout provider callback |
 | `GET /offramp/availability` | Wallet-only cash-out availability gate (no provider call) |
+| `GET /ngn/availability` | Wallet-only naira rails availability gate (no provider call) |
 | `GET /offramp/rate` | Wallet-only cash-out surface (server-side provider API) |
 | `POST /offramp/verify-bank` | Wallet-only cash-out surface (server-side provider API) |
 | `GET /offramp/trustline` | Wallet-only cash-out surface (server-side provider API) |
