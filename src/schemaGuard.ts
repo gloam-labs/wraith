@@ -7,22 +7,77 @@
 import { execSync } from "child_process";
 
 /**
+ * Timeout for `prisma db push` execution in milliseconds (120 seconds).
+ * A stalled connection, pooler hang, or migration lock will be killed after this
+ * duration rather than hanging deploy indefinitely.
+ */
+export const SCHEMA_PUSH_TIMEOUT_MS = 120_000;
+
+/**
+ * Local Prisma CLI binary path instead of `npx`, avoiding unexpected runtime
+ * package downloads during startup.
+ */
+export const PRISMA_BIN = "node_modules/.bin/prisma";
+
+/**
+ * Redacts database connection strings and credentials from text before printing.
+ */
+export function redactDatabaseUrl(text: string): string {
+  let redacted = text.replace(
+    /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?|amqps?):\/\/\S+/gi,
+    "[REDACTED]",
+  );
+  if (process.env.DATABASE_URL && process.env.DATABASE_URL.length > 5) {
+    redacted = redacted.split(process.env.DATABASE_URL).join("[REDACTED]");
+  }
+  return redacted;
+}
+
+export type PushResult =
+  | { ok: true }
+  | { ok: false; output: string; timedOut: boolean };
+
+/**
  * Run `prisma db push`, keeping the output so the warnings can be read.
  *
  * `stdio: "inherit"` sends them to the console and nowhere else, which is why
  * the earlier version could only treat every refusal identically.
  */
-export function pushSchema(extraArgs = ""): { ok: true } | { ok: false; output: string } {
-  const command = `npx prisma db push${extraArgs ? ` ${extraArgs}` : ""}`;
+export function pushSchema(extraArgs = ""): PushResult {
+  const command = `${PRISMA_BIN} db push${extraArgs ? ` ${extraArgs}` : ""}`;
   try {
-    const out = execSync(command, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-    process.stdout.write(out);
+    const out = execSync(command, {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: SCHEMA_PUSH_TIMEOUT_MS,
+      killSignal: "SIGKILL",
+    });
+    const cleanOut = redactDatabaseUrl(out);
+    process.stdout.write(cleanOut);
     return { ok: true };
   } catch (err) {
-    const e = err as { stdout?: Buffer | string; stderr?: Buffer | string };
-    const output = `${e.stdout ?? ""}${e.stderr ?? ""}`;
-    process.stdout.write(output);
-    return { ok: false, output };
+    const e = err as {
+      stdout?: Buffer | string;
+      stderr?: Buffer | string;
+      code?: string;
+      signal?: string;
+      message?: string;
+      killed?: boolean;
+    };
+    const rawOutput = `${e.stdout ?? ""}${e.stderr ?? ""}`;
+    const output = redactDatabaseUrl(rawOutput);
+    if (output) {
+      process.stdout.write(output);
+    }
+
+    const timedOut =
+      e.code === "ETIMEDOUT" ||
+      e.signal === "SIGKILL" ||
+      e.signal === "SIGTERM" ||
+      Boolean(e.killed) ||
+      /timed?\s*out/i.test(e.message ?? "");
+
+    return { ok: false, output, timedOut };
   }
 }
 

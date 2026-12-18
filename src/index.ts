@@ -26,8 +26,8 @@ const PORT = parseInt(process.env.PORT ?? "3000", 10);
 // How long startup waits for an unreachable database before giving up: eight
 // tries, fifteen seconds apart, about two minutes on top of each attempt's own
 // connection timeout. Short enough that a deploy still fails visibly.
-const CONVERGE_RETRIES = 8;
-const CONVERGE_RETRY_DELAY_MS = 15_000;
+const CONVERGE_RETRIES = parseInt(process.env.CONVERGE_RETRIES ?? "8", 10);
+const CONVERGE_RETRY_DELAY_MS = parseInt(process.env.CONVERGE_RETRY_DELAY_MS ?? "15000", 10);
 
 async function main() {
   // First thing in `main`, not at module load. A missing DATABASE_URL should
@@ -165,24 +165,39 @@ async function main() {
   // their own. Anything destructive now fails loudly here instead.
   logger.info("schema.converge.start", { route: "startup", status: 0, durationMs: 0, requestId: bootId });
   let first = pushSchema();
-  // Wait out a database that cannot be reached instead of exiting on the first
+  // Wait out a database that cannot be reached or times out instead of exiting on the first
   // refused connection. Bounded: after the last attempt this still exits, with
   // a log line that says what actually happened. See `isDatabaseUnreachable`.
   for (
     let attempt = 1;
-    !first.ok && isDatabaseUnreachable(first.output) && attempt <= CONVERGE_RETRIES;
+    !first.ok && (first.timedOut || isDatabaseUnreachable(first.output)) && attempt <= CONVERGE_RETRIES;
     attempt++
   ) {
-    logger.warn("schema.converge.database_unreachable_retrying", {
-      route: "startup",
-      status: 0,
-      durationMs: 0,
-      requestId: bootId,
-      attempt,
-      of: CONVERGE_RETRIES,
-    });
+    if (first.timedOut) {
+      logger.warn("schema.converge.timed_out", {
+        route: "startup",
+        status: 0,
+        durationMs: 0,
+        requestId: bootId,
+        attempt,
+        of: CONVERGE_RETRIES,
+      });
+    } else {
+      logger.warn("schema.converge.database_unreachable_retrying", {
+        route: "startup",
+        status: 0,
+        durationMs: 0,
+        requestId: bootId,
+        attempt,
+        of: CONVERGE_RETRIES,
+      });
+    }
     await new Promise((resolve) => setTimeout(resolve, CONVERGE_RETRY_DELAY_MS));
     first = pushSchema();
+  }
+  if (!first.ok && first.timedOut) {
+    logger.error("schema.converge.timed_out", { route: "startup", status: 0, durationMs: 0, requestId: bootId });
+    process.exit(1);
   }
   if (!first.ok && isDatabaseUnreachable(first.output)) {
     logger.error("schema.converge.database_unreachable", { route: "startup", status: 0, durationMs: 0, requestId: bootId });
@@ -206,7 +221,11 @@ async function main() {
       logger.warn("schema.converge.unique_constraints_only", { route: "startup", status: 0, durationMs: 0, requestId: bootId });
       const retry = pushSchema("--accept-data-loss");
       if (!retry.ok) {
-        logger.error("schema.converge.constraint_failed", { route: "startup", status: 0, durationMs: 0, requestId: bootId });
+        if (retry.timedOut) {
+          logger.error("schema.converge.timed_out", { route: "startup", status: 0, durationMs: 0, requestId: bootId });
+        } else {
+          logger.error("schema.converge.constraint_failed", { route: "startup", status: 0, durationMs: 0, requestId: bootId });
+        }
         process.exit(1);
       }
     } else {
