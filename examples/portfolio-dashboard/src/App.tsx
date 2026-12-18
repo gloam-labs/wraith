@@ -1,8 +1,11 @@
-import { useState, useEffect, FormEvent } from 'react';
+import { useState, useEffect, type FormEvent } from 'react';
 import './index.css';
 
 // Using Vite env vars if available, fallback to localhost
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+
+// Seeded fixture address from src/fixtures.ts (ALICE)
+const DEFAULT_SEEDED_ADDRESS = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
 
 interface TokenSummary {
   contractId: string;
@@ -21,8 +24,8 @@ interface Transfer {
   id: number;
   contractId: string;
   eventType: string;
-  fromAddress: string;
-  toAddress: string;
+  fromAddress: string | null;
+  toAddress: string | null;
   displayAmount: string;
   ledgerClosedAt: string;
   txHash: string;
@@ -30,15 +33,29 @@ interface Transfer {
 }
 
 interface TransfersResponse {
-  total: number;
+  total?: number;
+  hasMore?: boolean;
+  nextCursor?: string | number | null;
   transfers: Transfer[];
 }
 
+const parseErrorMessage = async (res: Response, fallback: string): Promise<string> => {
+  try {
+    const data = await res.json();
+    if (data?.error && typeof data.error === 'string') return data.error;
+    if (data?.message && typeof data.message === 'string') return data.message;
+  } catch {
+    // Non-JSON error payload
+  }
+  return `${fallback} (HTTP ${res.status})`;
+};
+
 function App() {
-  const [address, setAddress] = useState('GABCDEFGHIJKLMNOPQRSTUVWXYZ');
+  const [address, setAddress] = useState(DEFAULT_SEEDED_ADDRESS);
   const [summary, setSummary] = useState<SummaryResponse | null>(null);
   const [transfers, setTransfers] = useState<TransfersResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const fetchData = async (targetAddress: string) => {
@@ -51,18 +68,45 @@ function App() {
         fetch(`${API_URL}/transfers/address/${targetAddress}?limit=10`)
       ]);
 
-      if (!summaryRes.ok) throw new Error('Failed to fetch summary');
-      if (!transfersRes.ok) throw new Error('Failed to fetch transfers');
+      if (!summaryRes.ok) {
+        const errorText = await parseErrorMessage(summaryRes, 'Failed to fetch summary');
+        throw new Error(errorText);
+      }
+      if (!transfersRes.ok) {
+        const errorText = await parseErrorMessage(transfersRes, 'Failed to fetch transfers');
+        throw new Error(errorText);
+      }
 
-      const summaryData = await summaryRes.json();
-      const transfersData = await transfersRes.json();
+      const summaryData: SummaryResponse = await summaryRes.json();
+      const transfersData: TransfersResponse = await transfersRes.json();
 
       setSummary(summaryData);
       setTransfers(transfersData);
-    } catch (err: any) {
-      setError(err.message || 'An error occurred while fetching data.');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'An error occurred while fetching data.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleLoadMore = async () => {
+    if (!transfers?.nextCursor || !address) return;
+    setLoadingMore(true);
+    try {
+      const res = await fetch(`${API_URL}/transfers/address/${address}?limit=10&cursor=${encodeURIComponent(String(transfers.nextCursor))}`);
+      if (!res.ok) {
+        const errorText = await parseErrorMessage(res, 'Failed to load more transfers');
+        throw new Error(errorText);
+      }
+      const moreData: TransfersResponse = await res.json();
+      setTransfers((prev) => ({
+        ...moreData,
+        transfers: prev ? [...prev.transfers, ...moreData.transfers] : moreData.transfers,
+      }));
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'An error occurred while loading more transfers.');
+    } finally {
+      setLoadingMore(false);
     }
   };
 
@@ -72,9 +116,31 @@ function App() {
   };
 
   useEffect(() => {
-    // Optionally fetch initial data
-    // fetchData(address);
+    let active = true;
+    const loadInitialData = async () => {
+      if (active) {
+        await fetchData(DEFAULT_SEEDED_ADDRESS);
+      }
+    };
+    loadInitialData();
+    return () => {
+      active = false;
+    };
   }, []);
+
+  const renderDirectionBadge = (tx: Transfer) => {
+    if (tx.eventType === 'mint' || tx.fromAddress === null) {
+      return <span className="badge mint">↓ MINT</span>;
+    }
+    if (tx.eventType === 'burn' || tx.eventType === 'clawback' || tx.toAddress === null) {
+      return <span className="badge burn">↑ BURN</span>;
+    }
+    return (
+      <span className={`badge ${tx.direction}`}>
+        {tx.direction === 'incoming' ? '↓ IN' : '↑ OUT'}
+      </span>
+    );
+  };
 
   return (
     <div className="dashboard-container">
@@ -88,7 +154,7 @@ function App() {
             placeholder="Enter Stellar Address (G...)"
             required
             pattern="^G[A-Z0-9]{55}$"
-            title="Valid Stellar public key starting with G"
+            title="Valid Stellar public key starting with G and 56 characters long"
           />
           <button type="submit" disabled={loading}>
             {loading ? 'Searching...' : 'Search'}
@@ -101,9 +167,12 @@ function App() {
       {!loading && !error && summary && (
         <main className="dashboard-content">
           <section className="holdings-section animate-in">
-            <h2>Current Holdings</h2>
+            <h2>Indexed Token Holdings</h2>
+            <p className="section-subtitle">
+              Net token flow calculated over indexed history (not an on-chain ledger balance).
+            </p>
             {summary.tokens.length === 0 ? (
-              <p className="empty-state">No tokens held by this address.</p>
+              <p className="empty-state">No indexed token activity found for this address.</p>
             ) : (
               <div className="cards-grid">
                 {summary.tokens.map((token) => (
@@ -113,7 +182,7 @@ function App() {
                     </div>
                     <div className="balance-display">
                       <span className="balance-amount">{token.displayNetFlow}</span>
-                      <span className="balance-label">Net Balance</span>
+                      <span className="balance-label">Indexed Net Flow</span>
                     </div>
                     <div className="stats-row">
                       <div className="stat">
@@ -150,9 +219,7 @@ function App() {
                     {transfers?.transfers.map((tx) => (
                       <tr key={tx.id} className="table-row">
                         <td>
-                          <span className={`badge ${tx.direction}`}>
-                            {tx.direction === 'incoming' ? '↓ IN' : '↑ OUT'}
-                          </span>
+                          {renderDirectionBadge(tx)}
                         </td>
                         <td className="mono">{tx.contractId.slice(0, 4)}...{tx.contractId.slice(-4)}</td>
                         <td className="mono font-bold">
@@ -165,6 +232,18 @@ function App() {
                     ))}
                   </tbody>
                 </table>
+                {transfers?.hasMore && transfers?.nextCursor && (
+                  <div className="load-more-container">
+                    <button 
+                      type="button" 
+                      onClick={handleLoadMore} 
+                      disabled={loadingMore}
+                      className="load-more-btn"
+                    >
+                      {loadingMore ? 'Loading more...' : 'Load more transfers'}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </section>
