@@ -967,6 +967,42 @@ describe("Transfer route handlers", () => {
       expect(res.body.meta.address).toBe(ALICE);
     });
 
+    it("returns JSON:API format for /summary/:address with date window", async () => {
+      mockQuerySummary.mockResolvedValue([
+        { contractId: CONTRACT_A, totalReceived: "10000000", totalSent: "5000000", txCount: 2n },
+      ]);
+
+      const from = "2026-01-01T00:00:00.000Z";
+      const to = "2026-01-02T00:00:00.000Z";
+      const res = await request(app)
+        .get(`/summary/${ALICE}?fromDate=${from}&toDate=${to}`)
+        .set("Accept", "application/vnd.api+json");
+
+      expect(res.status).toBe(200);
+      expect(res.headers["content-type"]).toContain("application/vnd.api+json");
+      expect(res.body.data[0].type).toBe("token-summary");
+      expect(res.body.data[0].id).toBe(CONTRACT_A);
+      expect(res.body.meta.address).toBe(ALICE);
+      expect(res.body.meta.window).toEqual({
+        fromDate: from,
+        toDate: to,
+      });
+    });
+
+    it("returns JSON:API error format preserving code on validation failure", async () => {
+      const res = await request(app)
+        .get(`/summary/${ALICE}?fromDate=not-a-date`)
+        .set("Accept", "application/vnd.api+json");
+
+      expect(res.status).toBe(400);
+      expect(res.headers["content-type"]).toContain("application/vnd.api+json");
+      expect(res.body.errors).toHaveLength(1);
+      expect(res.body.errors[0].status).toBe("400");
+      expect(res.body.errors[0].code).toBe("invalid_request");
+      expect(res.body.errors[0].title).toBe("Error");
+      expect(typeof res.body.errors[0].detail).toBe("string");
+    });
+
     it("returns JSON:API format for /status", async () => {
       const res = await request(app)
         .get("/status")

@@ -73,6 +73,43 @@ describe("GET /accounts/:address/summary", () => {
     expect(asset.displayNet).toBe("500.0000000");
   });
 
+  it("returns account-summary resources under JSON:API Accept header", async () => {
+    getAccountSummary.mockResolvedValueOnce([
+      {
+        contractId: CONTRACT,
+        totalSent: "5000000000",
+        totalReceived: "10000000000",
+        net: "5000000000",
+        txCount: 3,
+        lastActivityAt: new Date("2024-06-01T00:00:00Z"),
+      },
+    ]);
+
+    const res = await supertest(app)
+      .get(`/accounts/${ALICE}/summary`)
+      .set("Accept", "application/vnd.api+json");
+
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toContain("application/vnd.api+json");
+    expect(res.body.data).toHaveLength(1);
+    expect(res.body.data[0].type).toBe("account-summary");
+    expect(res.body.data[0].id).toBe(CONTRACT);
+    expect(res.body.data[0].attributes).toMatchObject({
+      contractId: CONTRACT,
+      totalSent: "5000000000",
+      totalReceived: "10000000000",
+      net: "5000000000",
+      txCount: 3,
+      displayTotalSent: "500.0000000",
+      displayTotalReceived: "1000.0000000",
+      displayNet: "500.0000000",
+      lastActivityAt: "2024-06-01T00:00:00.000Z",
+    });
+    expect(res.body.meta).toEqual({
+      address: ALICE,
+    });
+  });
+
   it("returns empty assets array when address has no transfers", async () => {
     getAccountSummary.mockResolvedValueOnce([]);
 
