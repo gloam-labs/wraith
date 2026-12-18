@@ -12,7 +12,7 @@ import { startPartitionRetentionJob } from "./jobs/retention";
 import { startOrderReconciliationJob } from "./jobs/orderReconciliation";
 import { startDiscordRolesJob } from "./discord/sync";
 import { initTokenCache } from "./tokenCache";
-import { enabledNetworks } from "./network";
+import { enabledNetworks, unrecognisedNetworks } from "./network";
 import { ExpoClient } from "./push/expoClient";
 import { createReceiptScheduler, type PushScheduler } from "./push/scheduler";
 import { isDatabaseUnreachable, onlyAddsUniqueConstraints, pushSchema } from "./schemaGuard";
@@ -38,6 +38,22 @@ async function main() {
   validateEnv();
 
   const bootId = randomUUID();
+
+  // Warn on any unrecognised entry in NETWORKS so typos are not silently ignored.
+  const badNetworks = unrecognisedNetworks();
+  if (badNetworks.length > 0) {
+    logger.warn("network.unrecognised_entries", {
+      route: "startup",
+      status: 0,
+      durationMs: 0,
+      requestId: bootId,
+      variable: "NETWORKS",
+      entries: badNetworks,
+    });
+    for (const bad of badNetworks) {
+      console.warn(`ignoring unrecognised entry "${bad}" in NETWORKS`);
+    }
+  }
 
   // ── What the database actually has ──────────────────────────────────────────
   // Record the migration-history finding first. Diagnostic only: this database

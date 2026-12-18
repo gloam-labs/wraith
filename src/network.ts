@@ -78,3 +78,25 @@ export function enabledNetworks(): Network[] {
   const unique = [...new Set(parsed)];
   return unique.length > 0 ? unique : [currentNetwork()];
 }
+
+/**
+ * Any entries in `NETWORKS` that are not recognised network names.
+ *
+ * Reads from the environment (or `rawInput` if passed). Returns an array of
+ * the unrecognised tokens, trimmed and deduplicated. Empty tokens are dropped.
+ *
+ * Used at startup to warn the operator when an entry is misspelled (e.g.
+ * `NETWORKS=testnet,mainet`), while keeping {@link enabledNetworks} silent.
+ */
+export function unrecognisedNetworks(rawInput?: string): string[] {
+  const raw = rawInput !== undefined ? rawInput : (process.env.NETWORKS ?? "");
+  if (!raw.trim()) return [];
+  const unrecognised: string[] = [];
+  for (const entry of raw.split(",").map((s) => s.trim()).filter(Boolean)) {
+    if (parseNetwork(entry) === null && !unrecognised.includes(entry)) {
+      unrecognised.push(entry);
+    }
+  }
+  return unrecognised;
+}
+
