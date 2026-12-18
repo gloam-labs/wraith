@@ -688,6 +688,26 @@ export function setDiscordOldestUncheckedAge(seconds: number): void {
   discordOldestUncheckedAgeSeconds.set(Math.max(0, seconds));
 }
 
+export type DisplayAmountFailureReason = "bad_amount" | "bad_decimals";
+
+/**
+ * Malformed amounts or out-of-range decimals passed to toDisplayAmount, by reason.
+ *
+ * Fixed label set: reason must be "bad_amount" or "bad_decimals". Never includes
+ * contract ids, addresses, or payload amounts to ensure bounded series cardinality.
+ */
+export const displayAmountFailuresTotal = new Counter({
+  name: "display_amount_failures_total",
+  help: "Malformed amounts or out-of-range decimals passed to toDisplayAmount, by reason",
+  labelNames: ["reason"] as const,
+  registers: [registry],
+});
+
+/** Record an invalid amount or out-of-range decimals input to toDisplayAmount. */
+export function recordDisplayAmountFailure(reason: DisplayAmountFailureReason, count = 1): void {
+  displayAmountFailuresTotal.inc({ reason }, count);
+}
+
 /** Serialize the registry in Prometheus text exposition format. */
 export function renderMetrics(): Promise<string> {
   return registry.metrics();
