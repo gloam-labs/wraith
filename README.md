@@ -1387,9 +1387,16 @@ Refreshes are owned by the worker; there is no public refresh endpoint.
 
 The database must already contain working `ohlc.candles_*` tables and
 `ohlc.refresh_candles_*()` functions. They are not installed by Prisma's current
-startup path; the legacy `sql/001_ohlc_aggregates.sql` requires separate repair
-and deployment. These legacy aggregates do not separate networks, so they
-must not be used with a database containing transfers from multiple networks.
+startup path; apply `sql/001_ohlc_aggregates.sql` directly to your Postgres database:
+
+```bash
+psql "$DATABASE_URL" -f sql/001_ohlc_aggregates.sql
+```
+
+The price columns (open, high, low, close) hold token transfer amounts in the token's
+smallest unit, not fiat market prices. These legacy aggregates do not separate
+networks, so they must not be used with a database containing transfers from
+multiple networks.
 
 The read route and scheduled refresh share one opt-in: set
 `OHLC_REFRESH_INTERVAL_MS=60000` to enable both after those database prerequisites
