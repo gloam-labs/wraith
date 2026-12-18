@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import type { TransferRecord } from "./db";
 
 export const CONTRACT_A = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM";
@@ -9,6 +9,10 @@ export const BOB = "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBWWHF";
 export const CAROL = "GCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCWWHF";
 
 export const MULTI_EVENT_TX_HASH = "txhash-integration-multi";
+
+// New deterministic valid StrKey fixtures for new seeded models
+export const CONTRACT_C = "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526";
+export const DAVE = "GACAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAJJHP";
 
 const at = (iso: string) => new Date(iso);
 
@@ -164,3 +168,123 @@ export const transferRecords: TransferRecord[] = tokenTransferFixtures.map((r) =
   txHash: r.txHash,
   eventId: r.eventId,
 }));
+
+export const tokenMetadataFixtures: Prisma.TokenMetadataCreateManyInput[] = [
+  {
+    contractId: CONTRACT_A,
+    symbol: "TKNA",
+    name: "Token Alpha",
+    decimals: 7,
+  },
+  {
+    contractId: CONTRACT_B,
+    symbol: "TKNB",
+    name: "Token Beta",
+    decimals: 6,
+  },
+  {
+    contractId: CONTRACT_C,
+    symbol: "TKNC",
+    name: "Token Gamma",
+    decimals: 18,
+  },
+];
+
+export const nftMetadataFixtures: Prisma.NftMetadataCreateManyInput[] = [
+  {
+    contractId: CONTRACT_A,
+    tokenId: "token-001",
+    name: "NFT Alpha #1",
+    tokenUri: "https://example.com/nft/a/1",
+    fetchedAt: at("2025-01-01T00:00:00Z"),
+  },
+  {
+    contractId: CONTRACT_B,
+    tokenId: "token-002",
+    name: "NFT Beta #2",
+    tokenUri: "https://example.com/nft/b/2",
+    fetchedAt: at("2025-02-01T00:00:00Z"),
+  },
+  {
+    contractId: CONTRACT_A,
+    tokenId: "token-003",
+    name: "NFT Alpha #3",
+    tokenUri: "https://example.com/nft/a/3",
+    fetchedAt: at("2025-01-03T00:00:00Z"),
+  },
+];
+
+export const hostFnLogFixtures: Prisma.HostFnLogCreateManyInput[] = [
+  {
+    contractId: CONTRACT_A,
+    functionName: "swap",
+    args: ["1000000", "2000000"],
+    result: "success",
+    gasUsed: 150000n,
+    ledger: 2001,
+    ledgerClosedAt: at("2025-01-01T00:00:00Z"),
+    txHash: "tx-hostfn-001",
+    eventId: "hostfn-integration-001",
+  },
+  {
+    contractId: CONTRACT_B,
+    functionName: "deposit",
+    args: ["5000000"],
+    result: Prisma.JsonNull,
+    gasUsed: 120000n,
+    ledger: 2002,
+    ledgerClosedAt: at("2025-01-02T00:00:00Z"),
+    txHash: "tx-hostfn-002",
+    eventId: "hostfn-integration-002",
+  },
+  {
+    contractId: CONTRACT_A,
+    functionName: "transfer",
+    args: [BOB, ALICE, "10000000"],
+    result: true,
+    gasUsed: 180000n,
+    ledger: 2003,
+    ledgerClosedAt: at("2025-01-03T00:00:00Z"),
+    txHash: "tx-hostfn-003",
+    eventId: "hostfn-integration-003",
+  },
+];
+
+export const lpShareTransferFixtures: Prisma.LpShareTransferCreateManyInput[] = [
+  {
+    poolId: CONTRACT_C,
+    action: "deposit",
+    fromAddress: null,
+    toAddress: ALICE,
+    shares: "1000000",
+    ledger: 2001,
+    ledgerClosedAt: at("2025-01-01T00:00:00Z"),
+    txHash: "tx-lp-deposit-1",
+    eventId: "lp-integration-001",
+  },
+  {
+    poolId: CONTRACT_C,
+    action: "withdraw",
+    fromAddress: ALICE,
+    toAddress: DAVE,
+    shares: "500000",
+    ledger: 2003,
+    ledgerClosedAt: at("2025-01-03T00:00:00Z"),
+    txHash: "tx-lp-withdraw-1",
+    eventId: "lp-integration-002",
+  },
+];
+
+export const contractTombstoneFixtures: Prisma.ContractTombstoneCreateManyInput[] = [
+  {
+    contractId: CONTRACT_C,
+    liveUntilLedger: 1990,
+    detectedLedger: 2000,
+  },
+];
+
+export const indexerStateFixture: Prisma.IndexerStateCreateInput = {
+  network: "testnet",
+  lastIndexedLedger: 2006,
+};
+

@@ -129,7 +129,45 @@ By default, this seeds `testnet`. To seed `mainnet`:
 
 ```bash
 npm run db:seed -- --network=mainnet
+# or
+npm run db:seed -- --network mainnet
 ```
+
+#### Flags:
+- `--network <testnet|mainnet>` — Selects the target network (defaults to `process.env.STELLAR_NETWORK` or `testnet`).
+- `--fresh-dates` — Shifts all seeded timestamps so the newest row is close to the current time while preserving relative intervals between rows. This prevents retention pruning from immediately deleting seeded transfers when running with an active indexer.
+- `--reset` — Deletes the target network's existing rows from the tables written by the seed script (`TokenTransfer`, `NftTransfer`, `AccountSummary`, `TokenMetadata`, `NftMetadata`, `HostFnLog`, `LpShareTransfer`, `ContractTombstone`, `IndexerState`) before re-seeding. Refuses to run if `NODE_ENV=production`. Never touches order, fee, webhook, or Discord tables.
+
+#### Example queries per seeded table:
+
+- **Token Transfers (`TokenTransfer`):**
+  ```bash
+  curl "http://localhost:3000/transfers/incoming/GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
+  ```
+- **NFT Transfers (`NftTransfer`):**
+  ```bash
+  curl "http://localhost:3000/nfts/transfers?contract=CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+  ```
+- **Account Summaries (`AccountSummary`):**
+  ```bash
+  curl "http://localhost:3000/summary/GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"
+  ```
+- **Token Metadata (`TokenMetadata`):**
+  ```bash
+  curl "http://localhost:3000/tokens"
+  ```
+- **NFT Metadata & Ownership (`NftMetadata`):**
+  ```bash
+  curl "http://localhost:3000/nfts/owners/CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM/token-001"
+  ```
+- **Host Function Logs (`HostFnLog`):**
+  ```bash
+  curl "http://localhost:3000/host-fn/CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+  ```
+- **Indexer State (`IndexerState`):**
+  ```bash
+  curl "http://localhost:3000/status"
+  ```
 
 ### 6. Rebuild account summaries (maintenance)
 
