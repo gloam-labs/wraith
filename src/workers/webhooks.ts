@@ -13,7 +13,21 @@ const MAX_ATTEMPTS = 5;
 const BACKOFF_SECONDS = [0, 30, 300, 1800, 7200];
 
 // How often the retry loop scans for due deliveries (ms)
-const RETRY_POLL_MS = 15_000;
+export const RETRY_POLL_MS = 15_000;
+
+// Short grace time for initial attempt before retry loop considers an attempts=0 row stranded
+export const GRACE_PERIOD_MS = 60_000;
+export const ATTEMPTS_ZERO_GRACE_MS = GRACE_PERIOD_MS;
+
+// Pruning retention in days for finished deliveries (success or failed)
+export const RETENTION_DAYS = 7;
+export const WEBHOOK_RETENTION_DAYS = RETENTION_DAYS;
+
+// Concurrency limit for sweeps
+export const MAX_CONCURRENT_DELIVERIES = 5;
+
+// Optimistic claim lease duration (ms) pushed forward during processing
+export const CLAIM_LEASE_MS = 120_000;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface WebhookFilter {
@@ -56,7 +70,7 @@ export function matchesFilter(
  * POST the payload to the subscriber's URL and update the delivery row.
  * Schedules a retry if the attempt fails and attempts < MAX_ATTEMPTS.
  */
-async function attemptDelivery(deliveryId: number): Promise<void> {
+export async function attemptDelivery(deliveryId: number): Promise<void> {
   const delivery = await prisma.webhookDelivery.findUnique({
     where: { id: deliveryId },
     include: { subscription: true },
@@ -136,7 +150,7 @@ async function attemptDelivery(deliveryId: number): Promise<void> {
  * Called on every new transfer. Finds matching active subscriptions and
  * creates WebhookDelivery rows, then fires the first attempt immediately.
  */
-async function enqueueDeliveries(transfer: TransferEvent): Promise<void> {
+export async function enqueueDeliveries(transfer: TransferEvent): Promise<void> {
   const subscriptions = await prisma.webhookSubscription.findMany({
     where: { active: true },
   });
@@ -174,52 +188,167 @@ async function enqueueDeliveries(transfer: TransferEvent): Promise<void> {
   }
 }
 
-// ─── Retry loop ───────────────────────────────────────────────────────────────
+// ─── Retention pruning ────────────────────────────────────────────────────────
 /**
- * Polls the DB for pending deliveries whose nextRetryAt has passed and
- * reattempts them. Runs every RETRY_POLL_MS milliseconds.
+ * Deletes finished deliveries (`success` or `failed`) older than retentionDays.
+ * Pending deliveries are never deleted.
  */
-async function retryLoop(): Promise<void> {
-  while (true) {
-    await new Promise((r) => setTimeout(r, RETRY_POLL_MS));
-
-    try {
-      const due = await prisma.webhookDelivery.findMany({
-        where: {
-          status:      "pending",
-          nextRetryAt: { lte: new Date() },
-          attempts:    { gt: 0 }, // attempts=0 rows are handled by enqueueDeliveries
-        },
-        take: 50,
-        orderBy: { nextRetryAt: "asc" },
-      });
-
-      for (const delivery of due) {
-        attemptDelivery(delivery.id).catch((e) =>
-          console.error(`[webhooks] Retry ${delivery.id} error:`, e)
-        );
-      }
-    } catch (err) {
-      console.error("[webhooks] Retry loop error:", err);
-    }
-  }
+export async function pruneOldDeliveries(
+  retentionDays: number = RETENTION_DAYS
+): Promise<number> {
+  const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+  const result = await prisma.webhookDelivery.deleteMany({
+    where: {
+      status: { in: ["success", "failed"] },
+      createdAt: { lte: cutoff },
+    },
+  });
+  return result.count;
 }
 
+// ─── Retry loop / sweep ───────────────────────────────────────────────────────
+/**
+ * Scans for pending deliveries whose nextRetryAt has passed and reattempts them.
+ * - Picks up retries (attempts > 0).
+ * - Picks up stranded first attempts (attempts = 0) older than GRACE_PERIOD_MS.
+ * - Leaves fresh rows (attempts = 0 inside grace period) untouched.
+ * - Uses optimistic concurrency claim (updateMany matching old nextRetryAt and pushing lease forward).
+ * - Processes claimed rows with bounded concurrency (MAX_CONCURRENT_DELIVERIES).
+ * - Triggers pruning of old finished deliveries.
+ */
+export async function sweepDueDeliveries(): Promise<number> {
+  const now = new Date();
+  const graceCutoff = new Date(now.getTime() - GRACE_PERIOD_MS);
+
+  const due = await prisma.webhookDelivery.findMany({
+    where: {
+      status: "pending",
+      nextRetryAt: { lte: now },
+      OR: [
+        { attempts: { gt: 0 } },
+        { attempts: 0, createdAt: { lte: graceCutoff } },
+      ],
+    },
+    take: 50,
+    orderBy: { nextRetryAt: "asc" },
+  });
+
+  if (due.length === 0) {
+    await pruneOldDeliveries().catch((err) =>
+      console.error("[webhooks] Prune error:", err)
+    );
+    return 0;
+  }
+
+  let attemptedCount = 0;
+  const queue = [...due];
+  const concurrency = Math.min(MAX_CONCURRENT_DELIVERIES, queue.length);
+
+  const workers = Array.from({ length: concurrency }, async () => {
+    while (queue.length > 0) {
+      const delivery = queue.shift();
+      if (!delivery) break;
+
+      const leaseExpiry = new Date(Date.now() + CLAIM_LEASE_MS);
+      const claim = await prisma.webhookDelivery.updateMany({
+        where: {
+          id: delivery.id,
+          status: "pending",
+          nextRetryAt: delivery.nextRetryAt,
+        },
+        data: {
+          nextRetryAt: leaseExpiry,
+        },
+      });
+
+      if (claim.count === 0) {
+        // Another worker or sweep claimed this delivery first
+        continue;
+      }
+
+      attemptedCount++;
+      try {
+        await attemptDelivery(delivery.id);
+      } catch (e) {
+        console.error(`[webhooks] Retry ${delivery.id} error:`, e);
+      }
+    }
+  });
+
+  await Promise.all(workers);
+
+  await pruneOldDeliveries().catch((err) =>
+    console.error("[webhooks] Prune error:", err)
+  );
+
+  return attemptedCount;
+}
+
+export const retryLoop = sweepDueDeliveries;
+
 // ─── Start webhook worker ─────────────────────────────────────────────────────
+export interface WebhookWorkerController {
+  (): void;
+  stop: () => void;
+}
+
 /**
  * Wire up the transfer emitter listener and start the retry loop.
  * Call once at application startup (from index.ts).
+ * Returns a stop function (and controller) that cleanly halts the retry loop
+ * and unregisters the event listener. Timer is unref'd.
  */
-export function startWebhookWorker(): void {
-  transferEmitter.on("transfer:new", (transfer: TransferEvent) => {
+export function startWebhookWorker(): WebhookWorkerController {
+  let stopped = false;
+  let timer: NodeJS.Timeout | null = null;
+  let wakeup: (() => void) | null = null;
+
+  const onTransfer = (transfer: TransferEvent) => {
     enqueueDeliveries(transfer).catch((e) =>
       console.error("[webhooks] Enqueue error:", e)
     );
-  });
+  };
 
-  retryLoop().catch((e) =>
+  transferEmitter.on("transfer:new", onTransfer);
+
+  const loop = async () => {
+    while (!stopped) {
+      await new Promise<void>((resolve) => {
+        wakeup = resolve;
+        timer = setTimeout(resolve, RETRY_POLL_MS);
+        timer.unref();
+      });
+      wakeup = null;
+      if (stopped) break;
+
+      try {
+        await sweepDueDeliveries();
+      } catch (err) {
+        console.error("[webhooks] Retry loop error:", err);
+      }
+    }
+  };
+
+  loop().catch((e) =>
     console.error("[webhooks] Retry loop crashed:", e)
   );
 
   console.log("[webhooks] Worker started — listening for transfers");
+
+  const stop = () => {
+    stopped = true;
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (wakeup) {
+      wakeup();
+      wakeup = null;
+    }
+    transferEmitter.off("transfer:new", onTransfer);
+  };
+
+  const controller = stop as WebhookWorkerController;
+  controller.stop = stop;
+  return controller;
 }
