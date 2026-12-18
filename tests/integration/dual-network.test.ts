@@ -236,6 +236,19 @@ describeDual("Dual-network correctness harness (#172)", () => {
       });
     }
 
+    // Seed NFT metadata so pollOnce hits DB, not RPC, avoiding ECONNREFUSED throws.
+    await prisma.nftMetadata.upsert({
+      where: { network_contractId_tokenId: { network: "testnet", contractId: CTEST_NFT, tokenId: "42" } },
+      create: { network: "testnet", contractId: CTEST_NFT, tokenId: "42", name: "Test NFT" },
+      update: {},
+    });
+    await prisma.nftMetadata.upsert({
+      where: { network_contractId_tokenId: { network: "mainnet", contractId: CMAIN_NFT, tokenId: "42" } },
+      create: { network: "mainnet", contractId: CMAIN_NFT, tokenId: "42", name: "Main NFT" },
+      update: {},
+    });
+
+
     testLoop = _createLoopForTesting("testnet", {
       sacContractIds: [CTEST_A, CTEST_B],
       nftContractIds: [CTEST_NFT],
