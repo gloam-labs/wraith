@@ -112,6 +112,12 @@ describe("chunkRange", () => {
       { start: 7, end: 8 },
     ]);
   });
+
+  it("throws on chunkSize below 1 or non-integer to prevent infinite loops", () => {
+    expect(() => chunkRange(1, 10, 0)).toThrow(/chunkSize must be a whole number of at least 1/);
+    expect(() => chunkRange(1, 10, -64)).toThrow(/chunkSize must be a whole number of at least 1/);
+    expect(() => chunkRange(1, 10, 2.5)).toThrow(/chunkSize must be a whole number of at least 1/);
+  });
 });
 
 describe("runBackfill", () => {
@@ -360,6 +366,33 @@ describe("runBackfill", () => {
       }),
     ).rejects.toThrow(/Expected "testnet" or "mainnet"/);
     expect(mockFetchEvents).not.toHaveBeenCalled();
+  });
+
+  it("throws when called from code with invalid numbers", async () => {
+    await expect(runBackfill({ fromLedger: 0, toLedger: 10 })).rejects.toThrow(
+      /fromLedger must be a whole number of at least 1/,
+    );
+    await expect(runBackfill({ fromLedger: 1.5, toLedger: 10 })).rejects.toThrow(
+      /fromLedger must be a whole number of at least 1/,
+    );
+    await expect(runBackfill({ fromLedger: 1, toLedger: 0 })).rejects.toThrow(
+      /toLedger must be a whole number of at least 1/,
+    );
+    await expect(runBackfill({ fromLedger: 10, toLedger: 5 })).rejects.toThrow(
+      /fromLedger must be less than toLedger/,
+    );
+    await expect(runBackfill({ fromLedger: 10, toLedger: 10 })).rejects.toThrow(
+      /fromLedger must be less than toLedger/,
+    );
+    await expect(runBackfill({ fromLedger: 1, toLedger: 10, chunkSize: -64 })).rejects.toThrow(
+      /chunkSize must be a whole number of at least 1/,
+    );
+    await expect(runBackfill({ fromLedger: 1, toLedger: 10, concurrency: -2 })).rejects.toThrow(
+      /concurrency must be a whole number of at least 1/,
+    );
+    await expect(runBackfill({ fromLedger: 1, toLedger: 10, concurrency: 0 })).rejects.toThrow(
+      /concurrency must be a whole number of at least 1/,
+    );
   });
 });
 
