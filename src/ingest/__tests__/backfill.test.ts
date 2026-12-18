@@ -436,3 +436,143 @@ describe("resolveBackfillContractIds & CLI backfill flags", () => {
     );
   });
 });
+
+describe("error handling, retries, and cursor safety (#374)", () => {
+  const consoleLogSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+  const consoleWarnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+  const consoleErrorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    process.env = { ...ORIGINAL_ENV };
+    process.env.STELLAR_NETWORK = "testnet";
+    process.env.SAC_CONTRACT_IDS_TESTNET = DEFAULT_XLM_SAC_TESTNET;
+    mockFetchEvents.mockResolvedValue({ events: [], highestLedger: 0 });
+  });
+
+  afterAll(() => {
+    consoleLogSpy.mockRestore();
+    consoleWarnSpy.mockRestore();
+    consoleErrorSpy.mockRestore();
+  });
+
+  it("retries a chunk that fails once and stores it with no gap upon success", async () => {
+    mockGetBackfillCursor.mockResolvedValue(null);
+
+    // Fails once, then succeeds on retry
+    mockFetchEvents
+      .mockRejectedValueOnce(new Error("Transient RPC timeout"))
+      .mockResolvedValueOnce({ events: [], highestLedger: 10 });
+
+    await runBackfill({
+      fromLedger: 1,
+      toLedger: 10,
+      chunkSize: 10,
+      retryDelayMs: 1,
+    });
+
+    expect(mockFetchEvents).toHaveBeenCalledTimes(2);
+    expect(mockSetBackfillCursor).toHaveBeenCalledWith(
+      { startLedger: 1, endLedger: 10, nextLedger: 10 },
+      "testnet",
+    );
+    expect(mockClearBackfillCursor).toHaveBeenCalledWith("testnet");
+
+    // Check summary log contains chunks retried count
+    const summaryCall = consoleLogSpy.mock.calls.find((call) =>
+      call[0]?.includes("Complete —"),
+    );
+    expect(summaryCall?.[0]).toMatch(/1 chunks retried/);
+    expect(summaryCall?.[0]).toMatch(/9 ledgers covered/);
+  });
+
+  it("stops the run with a non-zero exit error and leaves cursor at the failed chunk when retries exhaust", async () => {
+    mockGetBackfillCursor.mockResolvedValue(null);
+
+    // Fails persistently
+    mockFetchEvents.mockRejectedValue(new Error("Persistent RPC 503 error"));
+
+    await expect(
+      runBackfill({
+        fromLedger: 100,
+        toLedger: 200,
+        chunkSize: 50,
+        concurrency: 1,
+        maxRetries: 2,
+        retryDelayMs: 1,
+      }),
+    ).rejects.toThrow("Persistent RPC 503 error");
+
+    // 1 initial attempt + 2 retries = 3 attempts
+    expect(mockFetchEvents).toHaveBeenCalledTimes(3);
+
+    // The cursor was never cleared
+    expect(mockClearBackfillCursor).not.toHaveBeenCalled();
+
+    // The cursor was never advanced past chunk 100-150
+    expect(mockSetBackfillCursor).not.toHaveBeenCalled();
+  });
+
+  it("preserves cursor at the exact failed chunk when an intermediate chunk in a range fails", async () => {
+    const cursors: BackfillCursorState[] = [];
+    mockGetBackfillCursor.mockResolvedValue(null);
+    mockSetBackfillCursor.mockImplementation(async (c) => {
+      cursors.push({ ...c });
+    });
+
+    // Chunk 1 (100-150) succeeds, Chunk 2 (150-200) persistently fails
+    mockFetchEvents
+      .mockResolvedValueOnce({ events: [], highestLedger: 150 }) // chunk 1
+      .mockRejectedValue(new Error("RPC dropped ledger 150-200")); // chunk 2 retries
+
+    await expect(
+      runBackfill({
+        fromLedger: 100,
+        toLedger: 200,
+        chunkSize: 50,
+        concurrency: 1,
+        maxRetries: 2,
+        retryDelayMs: 1,
+      }),
+    ).rejects.toThrow("RPC dropped ledger 150-200");
+
+    // Chunk 1 advanced cursor to 150
+    expect(cursors).toHaveLength(1);
+    expect(cursors[0]).toEqual({
+      startLedger: 100,
+      endLedger: 200,
+      nextLedger: 150,
+    });
+
+    // Cursor was not cleared because range did not complete
+    expect(mockClearBackfillCursor).not.toHaveBeenCalled();
+  });
+
+  it("resumes from the saved cursor on re-run and completes the range", async () => {
+    // Saved cursor from previous failed run at ledger 150
+    const savedCursor: BackfillCursorState = {
+      startLedger: 100,
+      endLedger: 200,
+      nextLedger: 150,
+    };
+    mockGetBackfillCursor.mockResolvedValue(savedCursor);
+
+    // Now chunk 2 (150-200) succeeds
+    mockFetchEvents.mockResolvedValueOnce({ events: [], highestLedger: 200 });
+
+    await runBackfill({
+      fromLedger: 100,
+      toLedger: 200,
+      chunkSize: 50,
+      concurrency: 1,
+      retryDelayMs: 1,
+    });
+
+    // Cursor advanced to 200 and was cleared
+    expect(mockSetBackfillCursor).toHaveBeenCalledWith(
+      { startLedger: 100, endLedger: 200, nextLedger: 200 },
+      "testnet",
+    );
+    expect(mockClearBackfillCursor).toHaveBeenCalledWith("testnet");
+  });
+});
