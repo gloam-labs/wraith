@@ -1,5 +1,7 @@
 import type { Request, Response, NextFunction, RequestHandler } from "express";
 import type { Redis } from "ioredis";
+import { recordCacheRequest } from "../metrics";
+import { getRoutePattern } from "../routePatterns";
 
 /**
  * Opt-in Redis response cache.
@@ -73,6 +75,21 @@ export type CacheState =
 
 let clientState: CacheState = "idle";
 let warnedUnconfigured = false;
+let inOutage = false;
+
+/**
+ * Fail-fast ioredis options when Redis is down or unreachable:
+ * - enableOfflineQueue: false (disables buffering commands while offline)
+ * - maxRetriesPerRequest: 1 (fail quickly rather than retrying 20 times)
+ * - commandTimeout: 50 (abort commands taking > 50ms)
+ * - connectTimeout: 1000 (fail connection attempts promptly)
+ */
+export const REDIS_FAIL_FAST_OPTIONS = {
+  enableOfflineQueue: false,
+  maxRetriesPerRequest: 1,
+  commandTimeout: 50,
+  connectTimeout: 1000,
+};
 
 export interface CacheStatus {
   enabled: boolean;
@@ -108,18 +125,25 @@ export function getCacheClient(config: CacheConfig = cacheConfigFromEnv()): Cach
   }
 
   // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const IORedis = require("ioredis") as { default?: new (url: string) => Redis } & (new (url: string) => Redis);
+  const IORedis = require("ioredis") as { default?: new (url: string, opts?: object) => Redis } & (new (url: string, opts?: object) => Redis);
   const Ctor = IORedis.default ?? IORedis;
-  const redis = new Ctor(config.redisUrl);
+  const redis = new Ctor(config.redisUrl, REDIS_FAIL_FAST_OPTIONS);
   clientState = "connecting";
   redis.on("ready", () => {
     clientState = "ready";
+    if (inOutage) {
+      inOutage = false;
+      console.log("[cache] redis connection restored");
+    }
   });
-  // A failed connection must never crash the process — log once and let the
-  // middleware's try/catch fall through to the origin handler.
+  // A failed connection must never crash the process — log once per outage
+  // and let the middleware fall through to the origin handler.
   redis.on("error", (err: Error) => {
     clientState = "error";
-    console.error("[cache] redis error:", err.message);
+    if (!inOutage) {
+      inOutage = true;
+      console.error("[cache] redis error:", err.message);
+    }
   });
   redis.on("end", () => {
     clientState = "error";
@@ -133,6 +157,7 @@ export function setCacheClient(client: CacheClient | null, state?: CacheState): 
   sharedClient = client;
   clientState = state ?? (client ? "ready" : "idle");
   warnedUnconfigured = false;
+  inOutage = false;
 }
 
 // ── Cache primitive ───────────────────────────────────────────────────────────
@@ -179,7 +204,19 @@ export interface CacheMiddlewareOptions {
   keyFn?: (req: Request) => string;
   /** Inject a client/config (primarily for tests). */
   client?: CacheClient | null;
+  state?: CacheState;
   config?: CacheConfig;
+  route?: string;
+}
+
+export const CACHE_READ_TIMEOUT_MS = 50;
+
+function resolveRouteLabel(req: Request, explicitRoute?: string): string {
+  if (explicitRoute) return explicitRoute;
+  const pattern = getRoutePattern(req.route);
+  if (pattern && pattern !== "unknown") return pattern;
+  if (req.baseUrl) return req.baseUrl;
+  return req.route?.path ?? req.path ?? "unknown";
 }
 
 const HEADER_NO_CACHE = "x-no-cache";
@@ -225,8 +262,24 @@ export function cacheMiddleware(options: CacheMiddlewareOptions): RequestHandler
   const keyFn = options.keyFn ?? defaultKeyFn;
 
   return async function cache(req: Request, res: Response, next: NextFunction): Promise<void> {
+    if (!config.enabled) {
+      next();
+      return;
+    }
+
+    const route = resolveRouteLabel(req, options.route);
     const client = options.client !== undefined ? options.client : getCacheClient(config);
-    if (!client) {
+    const effectiveState =
+      options.state ??
+      (options.client !== undefined
+        ? clientState === "idle"
+          ? "ready"
+          : clientState
+        : clientState);
+
+    // If client is not ready, skip the cache completely and pass through to origin at once.
+    if (!client || effectiveState !== "ready") {
+      recordCacheRequest(route, "skipped");
       next();
       return;
     }
@@ -235,17 +288,40 @@ export function cacheMiddleware(options: CacheMiddlewareOptions): RequestHandler
     const key = keyFn(req);
     const bypassRead = req.header(HEADER_NO_CACHE) !== undefined;
 
-    if (!bypassRead) {
+    if (bypassRead) {
+      recordCacheRequest(route, "bypass");
+    } else {
       try {
-        const hit = await store.get<unknown>(key);
+        let timer: NodeJS.Timeout | undefined;
+        const timeoutPromise = new Promise<null>((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error("cache read timed out"));
+          }, CACHE_READ_TIMEOUT_MS);
+          timer.unref?.();
+        });
+
+        const hit = await Promise.race([store.get<unknown>(key), timeoutPromise]);
+        if (timer) clearTimeout(timer);
+
         if (hit !== null) {
+          recordCacheRequest(route, "hit");
+          // Hits are always sent with status 200 and the cached body:
+          // both cached routes (/assets/popular and /search) only return 200 on success.
           res.setHeader(HEADER_CACHE_STATUS, "HIT");
           res.json(hit);
           return;
         }
+
+        recordCacheRequest(route, "miss");
       } catch (err) {
-        // Read failure → treat as a miss and fall through to the origin.
-        console.error("[cache] read failed:", (err as Error).message);
+        const isTimeout = (err as Error).message === "cache read timed out";
+        if (isTimeout) {
+          // A read that is slower than the time limit counts as a miss
+          recordCacheRequest(route, "miss");
+        } else {
+          recordCacheRequest(route, "error");
+          console.error("[cache] read failed:", (err as Error).message);
+        }
       }
     }
 
