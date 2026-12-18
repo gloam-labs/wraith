@@ -1123,6 +1123,10 @@ export interface paths {
                 /** @description CSV export */
                 200: {
                     headers: {
+                        /** @description Set to 'true' if the result was cut off at the row limit */
+                        "X-Truncated"?: string;
+                        /** @description The maximum number of rows returned by this export (10000) */
+                        "X-Row-Limit"?: string;
                         [name: string]: unknown;
                     };
                     content: {
