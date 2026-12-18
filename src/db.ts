@@ -363,7 +363,46 @@ export async function clearBackfillCursor(network?: Network): Promise<void> {
 }
 
 // ─── Data retention ─────────────────────────────────────────────────────────
-const RETENTION_DAYS = parseInt(process.env.RETENTION_DAYS ?? "30", 10);
+export const DEFAULT_RETENTION_DAYS = 30;
+let lastWarnedRetentionDaysValue: string | null = null;
+
+/**
+ * Read and validate RETENTION_DAYS from the environment (#373).
+ *
+ * Bare parseInt on a malformed or negative string previously caused queries
+ * to throw on invalid cutoff dates and silently stopped all pruning.
+ * Any non-positive or NaN value logs one warning and safely defaults to 30 days.
+ */
+export function resolveRetentionDays(raw = process.env.RETENTION_DAYS): number {
+  if (raw === undefined || raw === null || raw.trim() === "") {
+    return DEFAULT_RETENTION_DAYS;
+  }
+  const parsed = parseInt(raw, 10);
+  if (Number.isNaN(parsed) || parsed <= 0) {
+    if (lastWarnedRetentionDaysValue !== raw) {
+      lastWarnedRetentionDaysValue = raw;
+      console.warn(
+        `[retention] Invalid RETENTION_DAYS "${raw}", falling back to default of ${DEFAULT_RETENTION_DAYS} days`
+      );
+    }
+    return DEFAULT_RETENTION_DAYS;
+  }
+  return parsed;
+}
+
+/** Test-only helper to reset the warned retention value cache. */
+export function _resetRetentionDaysWarning(): void {
+  lastWarnedRetentionDaysValue = null;
+}
+
+export const PRUNED_TABLES = [
+  "transfers",
+  "nftTransfers",
+  "hostFnLogs",
+  "lpShareTransfers",
+] as const;
+
+export type PrunedTable = (typeof PRUNED_TABLES)[number];
 
 /**
  * Delete NFT transfer rows older than `cutoff`, except the newest row of each
@@ -386,7 +425,35 @@ const RETENTION_DAYS = parseInt(process.env.RETENTION_DAYS ?? "30", 10);
  * and the subquery, so pruning one chain can neither delete the other's rows
  * nor keep a row because of the other's.
  */
-async function pruneNftTransfers(net: Network, cutoff: Date): Promise<number> {
+export async function pruneNftTransfers(
+  net: Network,
+  cutoff: Date,
+  batchSize?: number
+): Promise<number> {
+  if (batchSize !== undefined && batchSize > 0) {
+    return prisma.$executeRaw`
+      DELETE FROM wraith."NftTransfer" AS t
+      WHERE t."id" IN (
+        SELECT t."id"
+        FROM wraith."NftTransfer" AS t
+        WHERE t."network" = ${net}
+          AND t."ledgerClosedAt" < ${cutoff}
+          AND EXISTS (
+            SELECT 1
+            FROM wraith."NftTransfer" AS newer
+            WHERE newer."network"    = t."network"
+              AND newer."contractId" = t."contractId"
+              AND newer."tokenId"    = t."tokenId"
+              AND (
+                newer."ledger" > t."ledger"
+                OR (newer."ledger" = t."ledger" AND newer."eventId" > t."eventId")
+              )
+          )
+        LIMIT ${batchSize}
+      )
+    `;
+  }
+
   return prisma.$executeRaw`
     DELETE FROM wraith."NftTransfer" AS t
     WHERE t."network" = ${net}
@@ -403,6 +470,79 @@ async function pruneNftTransfers(net: Network, cutoff: Date): Promise<number> {
           )
       )
   `;
+}
+
+/**
+ * Delete a bounded batch of aged rows for a specific table.
+ *
+ * Scoped strictly to `net` and rows older than `cutoff`.
+ * When `batchSize` is given, limits deletion to at most `batchSize` rows to avoid
+ * long lock contention (#373).
+ */
+export async function pruneTableBatch(
+  table: PrunedTable,
+  net: Network,
+  cutoff: Date,
+  batchSize?: number
+): Promise<number> {
+  const where = { network: net, ledgerClosedAt: { lt: cutoff } };
+
+  switch (table) {
+    case "transfers": {
+      if (batchSize !== undefined && batchSize > 0) {
+        const rows = await prisma.tokenTransfer.findMany({
+          where,
+          select: { id: true },
+          take: batchSize,
+        });
+        if (rows.length === 0) return 0;
+        const res = await prisma.tokenTransfer.deleteMany({
+          where: { ...where, id: { in: rows.map((r: { id: number }) => r.id) } },
+        });
+        return res.count;
+      }
+      const res = await prisma.tokenTransfer.deleteMany({ where });
+      return res.count;
+    }
+
+    case "nftTransfers": {
+      return pruneNftTransfers(net, cutoff, batchSize);
+    }
+
+    case "hostFnLogs": {
+      if (batchSize !== undefined && batchSize > 0) {
+        const rows = await prisma.hostFnLog.findMany({
+          where,
+          select: { id: true },
+          take: batchSize,
+        });
+        if (rows.length === 0) return 0;
+        const res = await prisma.hostFnLog.deleteMany({
+          where: { ...where, id: { in: rows.map((r: { id: number }) => r.id) } },
+        });
+        return res.count;
+      }
+      const res = await prisma.hostFnLog.deleteMany({ where });
+      return res.count;
+    }
+
+    case "lpShareTransfers": {
+      if (batchSize !== undefined && batchSize > 0) {
+        const rows = await prisma.lpShareTransfer.findMany({
+          where,
+          select: { id: true },
+          take: batchSize,
+        });
+        if (rows.length === 0) return 0;
+        const res = await prisma.lpShareTransfer.deleteMany({
+          where: { ...where, id: { in: rows.map((r: { id: number }) => r.id) } },
+        });
+        return res.count;
+      }
+      const res = await prisma.lpShareTransfer.deleteMany({ where });
+      return res.count;
+    }
+  }
 }
 
 /**
@@ -426,23 +566,37 @@ async function pruneNftTransfers(net: Network, cutoff: Date): Promise<number> {
  * must never delete mainnet history, which is the more expensive of the two to
  * re-index.
  */
-export async function pruneOldTransfers(network?: Network): Promise<number> {
+export async function pruneOldTransfers(
+  network?: Network,
+  options?: { batchSize?: number; timeBudgetMs?: number; now?: Date; pauseMs?: number }
+): Promise<number> {
   const net = resolveNetwork(network);
-  const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() - RETENTION_DAYS);
-  const where = { network: net, ledgerClosedAt: { lt: cutoff } };
+  const days = resolveRetentionDays();
+  const now = options?.now ?? new Date();
+  const cutoff = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+  const batchSize = options?.batchSize;
 
-  // Separate statements rather than one transaction: these are independent
-  // deletes of millions of rows, and holding them open together is what makes a
-  // prune block the indexer that scheduled it.
-  const deleted: Record<string, number> = {};
-  for (const [label, run] of [
-    ["transfers", () => prisma.tokenTransfer.deleteMany({ where })],
-    ["nftTransfers", async () => ({ count: await pruneNftTransfers(net, cutoff) })],
-    ["hostFnLogs", () => prisma.hostFnLog.deleteMany({ where })],
-    ["lpShareTransfers", () => prisma.lpShareTransfer.deleteMany({ where })],
-  ] as const) {
-    deleted[label] = (await run()).count;
+  const deleted: Record<PrunedTable, number> = {
+    transfers: 0,
+    nftTransfers: 0,
+    hostFnLogs: 0,
+    lpShareTransfers: 0,
+  };
+
+  for (const table of PRUNED_TABLES) {
+    if (batchSize !== undefined && batchSize > 0) {
+      const timeBudgetMs = options?.timeBudgetMs ?? 30_000;
+      const pauseMs = options?.pauseMs ?? 0;
+      const start = Date.now();
+      while (Date.now() - start < timeBudgetMs) {
+        const count = await pruneTableBatch(table, net, cutoff, batchSize);
+        deleted[table] += count;
+        if (count < batchSize) break;
+        if (pauseMs > 0) await new Promise((r) => setTimeout(r, pauseMs));
+      }
+    } else {
+      deleted[table] = await pruneTableBatch(table, net, cutoff);
+    }
   }
 
   const total = Object.values(deleted).reduce((sum, n) => sum + n, 0);
@@ -452,7 +606,7 @@ export async function pruneOldTransfers(network?: Network): Promise<number> {
       .map(([label, n]) => `${label}=${n}`)
       .join(" ");
     console.log(
-      `[prune] Deleted ${total} ${net} rows older than ${RETENTION_DAYS} days (before ${cutoff.toISOString()}): ${detail}`
+      `[prune] Deleted ${total} ${net} rows older than ${days} days (before ${cutoff.toISOString()}): ${detail}`
     );
   }
 

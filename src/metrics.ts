@@ -688,6 +688,41 @@ export function setDiscordOldestUncheckedAge(seconds: number): void {
   discordOldestUncheckedAgeSeconds.set(Math.max(0, seconds));
 }
 
+/**
+ * Rows deleted by data retention pruning, by network and table (#373).
+ */
+export const retentionPrunedRowsTotal = new Counter({
+  name: "retention_pruned_rows_total",
+  help: "Total rows deleted by data retention pruning, by network and table",
+  labelNames: ["network", "table"] as const,
+  registers: [registry],
+});
+
+/**
+ * Timestamp in seconds of the last successful data retention prune, by network (#373).
+ */
+export const retentionLastSuccessSeconds = new Gauge({
+  name: "retention_last_success_seconds",
+  help: "Timestamp in seconds of the last successful data retention prune, by network",
+  labelNames: ["network"] as const,
+  registers: [registry],
+});
+
+/** Record rows pruned by data retention. */
+export function recordRetentionPruned(network: Network, table: string, count = 1): void {
+  if (count > 0) {
+    retentionPrunedRowsTotal.inc({ network, table }, count);
+  }
+}
+
+/** Record the timestamp of a successful data retention prune for a network. */
+export function recordRetentionSuccess(
+  network: Network,
+  timestampSeconds = Math.floor(Date.now() / 1000)
+): void {
+  retentionLastSuccessSeconds.set({ network }, timestampSeconds);
+}
+
 /** Serialize the registry in Prometheus text exposition format. */
 export function renderMetrics(): Promise<string> {
   return registry.metrics();

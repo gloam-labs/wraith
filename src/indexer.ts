@@ -3,7 +3,6 @@ import { validateNetworkConfig, withRetry } from "./rpc";
 import {
   getLastIndexedLedger,
   setLastIndexedLedger,
-  pruneOldTransfers,
 } from "./db";
 import { resolveLpPoolIds, loadKnownLpPools } from "./indexer/lp-shares";
 import { pollParallel, type ParallelIo } from "./indexer/parallel";
@@ -155,9 +154,6 @@ const RPC_MAX_LOOKBACK_LEDGERS = 100_000;
 // We leave a small buffer of ledgers behind the tip to avoid
 // reading ledgers that haven't fully propagated yet.
 const TIP_LAG = 2;
-
-// Prune old data every ~1 hour (600 poll cycles × 6s = 3600s)
-const PRUNE_EVERY_CYCLES = 600;
 
 // How often to check watched contracts for expired storage (#137). Each check
 // costs one RPC call per unique watched contract, so this is deliberately far
@@ -680,15 +676,6 @@ export async function startIndexer(network?: Network): Promise<void> {
       }
 
       currentLedger = await ingestWindow(loop, currentLedger, target);
-
-      // Periodic data retention cleanup
-      loop.pollCycleCount++;
-      if (loop.pollCycleCount >= PRUNE_EVERY_CYCLES) {
-        loop.pollCycleCount = 0;
-        await pruneOldTransfers(net).catch((e: unknown) =>
-          console.error(`[indexer/${net}] Prune failed:`, e)
-        );
-      }
 
       await maybeTombstoneExpiredContracts(loop, currentLedger);
     } catch (err) {

@@ -9,6 +9,7 @@ import { attachWebSocketServer } from "./ws";
 import { attachGraphQLSubscriptions, SUBSCRIPTIONS_PATH } from "./graphql/subscriptions";
 import { startWebhookWorker } from "./workers/webhooks";
 import { startPartitionRetentionJob } from "./jobs/retention";
+import { startDataRetentionJob } from "./jobs/dataRetention";
 import { startOrderReconciliationJob } from "./jobs/orderReconciliation";
 import { startDiscordRolesJob } from "./discord/sync";
 import { initTokenCache } from "./tokenCache";
@@ -249,8 +250,10 @@ async function main() {
   // down: a signal that arrives in between would otherwise hit a variable that
   // does not exist yet, and the handler would throw instead of shutting down.
   let pushScheduler: PushScheduler | undefined;
+  let dataRetentionHandle: { stop: () => void } | undefined;
   const shutdown = async (signal: string) => {
     logger.info("shutdown.received", { route: "startup", status: 0, durationMs: 0, requestId: bootId, signal });
+    dataRetentionHandle?.stop();
     stopOhlcRefreshWorker?.();
     pushScheduler?.stop();
     await prisma.$disconnect();
@@ -305,6 +308,9 @@ async function main() {
 
   // ── Start partition retention scheduler ───────────────────────────────────
   startPartitionRetentionJob();
+
+  // Periodic row retention cleanup across all enabled networks (#373)
+  dataRetentionHandle = startDataRetentionJob();
 
   // The webhook is the fast path; this catches orders whose event never arrived.
   startOrderReconciliationJob();
