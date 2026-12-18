@@ -12,6 +12,10 @@ import {
 import { recordMoneyFailure } from "../linq/moneyFailures";
 import { reconcileNgnOrder } from "../linq/ngnOrders";
 import { reconcileOfframpOrder } from "../linq/offrampOrders";
+import {
+  recordLinqWebhookSkippedAmount,
+  type LinqSkippedAmountReason,
+} from "../metrics";
 import { DEFAULT_NETWORK } from "../network";
 
 /**
@@ -70,20 +74,29 @@ export function createLinqWebhookRouter(): Router {
       res.status(200).json({ ok: true });
 
       try {
-        // Amount/ratio guard: reject values that cannot be an amount at all
-        // before touching the order store. The floor (MIN_PLAUSIBLE_NGN = 0)
-        // only blocks non-positive amounts, so low-value airtime top-ups pass
-        // through.
-        //
-        // This band cannot catch a scale error, because the router has the
-        // webhook but not the order row: a 100x drift on a small order stays
-        // well inside the band. That comparison needs both numbers and so
-        // lives in reconcileNgnOrder, where the stored amount is loaded.
-        if (event.amountNGN != null && !isPlausibleNgn(event.amountNGN)) {
-          console.error(
-            `[linq] rejecting webhook for order ${event.orderId}: amountNGN ${event.amountNGN} outside plausible band [${MIN_PLAUSIBLE_NGN}, ${MAX_PLAUSIBLE_NGN}]`,
+        // Amount guard: when amountNGN is present on the wire but implausible,
+        // out of band, or non-numeric, drop only the amount rather than discarding
+        // the entire webhook event. The event's status must still be applied to
+        // the order (e.g. order.failed with amountNGN: 0 must still mark the
+        // order failed and record a MoneyFailure). An implausible amount is
+        // recorded in metrics and logged, but settledNGN is left untouched.
+        if (event.skippedAmountReason) {
+          recordLinqWebhookSkippedAmount(event.skippedAmountReason);
+          console.warn(
+            `[linq] skipping amountNGN for order ${event.orderId}: amount (${String(event.rawAmountNGN)}) rejected (${event.skippedAmountReason})`,
           );
-          return;
+        } else if (event.amountNGN != null && !isPlausibleNgn(event.amountNGN)) {
+          const reason: LinqSkippedAmountReason =
+            event.amountNGN === 0
+              ? "zero"
+              : typeof event.amountNGN !== "number" || !Number.isFinite(event.amountNGN)
+                ? "non_numeric"
+                : "out_of_band";
+          recordLinqWebhookSkippedAmount(reason);
+          console.warn(
+            `[linq] skipping amountNGN for order ${event.orderId}: amountNGN ${event.amountNGN} outside plausible band [${MIN_PLAUSIBLE_NGN}, ${MAX_PLAUSIBLE_NGN}] (${reason})`,
+          );
+          event.amountNGN = undefined;
         }
 
         // Idempotent and terminal-order-safe: the update targets a row keyed on

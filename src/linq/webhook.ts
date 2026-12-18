@@ -47,6 +47,8 @@ export function verifySignature(
   return crypto.timingSafeEqual(a, b);
 }
 
+export type LinqSkippedAmountReason = "zero" | "out_of_band" | "non_numeric";
+
 /** The shape Linq posts. Amounts are numbers on the wire. */
 export interface LinqWebhookEvent {
   event: "order.processing" | "order.completed" | "order.failed";
@@ -65,6 +67,10 @@ export interface LinqWebhookEvent {
   txHash?: string;
   status?: string;
   timestamp?: string;
+  /** Set when amountNGN was present on wire but was skipped because it was implausible. */
+  skippedAmountReason?: LinqSkippedAmountReason;
+  /** Raw wire value of amountNGN when skipped. */
+  rawAmountNGN?: unknown;
 }
 
 /**
@@ -117,6 +123,52 @@ export const NGN_SCALE_FACTOR = 100;
 export function isPlausibleNgn(amountNGN: number | undefined): boolean {
   if (typeof amountNGN !== "number" || !Number.isFinite(amountNGN)) return false;
   return amountNGN > MIN_PLAUSIBLE_NGN && amountNGN <= MAX_PLAUSIBLE_NGN;
+}
+
+/**
+ * Sanitize and validate `amountNGN` from a webhook payload.
+ *
+ * Accepts a JavaScript number or a plain decimal string (converted once).
+ * Returns:
+ * - `{ ok: true, amount: number }` if the amount is plausible (> 0 and <= MAX_PLAUSIBLE_NGN).
+ * - `{ ok: true, amount: undefined }` if no amount was provided (undefined or null).
+ * - `{ ok: false, reason: LinqSkippedAmountReason, raw: unknown }` if the amount is implausible or non-numeric.
+ */
+export function sanitizeWebhookAmountNgn(raw: unknown):
+  | { ok: true; amount: number }
+  | { ok: true; amount: undefined }
+  | { ok: false; reason: LinqSkippedAmountReason; raw: unknown } {
+  if (raw === undefined || raw === null) {
+    return { ok: true, amount: undefined };
+  }
+
+  let num: number;
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw)) {
+      return { ok: false, reason: "non_numeric", raw };
+    }
+    num = raw;
+  } else if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!/^-?\d+(\.\d+)?$/.test(trimmed)) {
+      return { ok: false, reason: "non_numeric", raw };
+    }
+    num = Number(trimmed);
+    if (!Number.isFinite(num)) {
+      return { ok: false, reason: "non_numeric", raw };
+    }
+  } else {
+    return { ok: false, reason: "non_numeric", raw };
+  }
+
+  if (num === 0) {
+    return { ok: false, reason: "zero", raw };
+  }
+  if (num < MIN_PLAUSIBLE_NGN || num > MAX_PLAUSIBLE_NGN) {
+    return { ok: false, reason: "out_of_band", raw };
+  }
+
+  return { ok: true, amount: num };
 }
 
 /**
@@ -184,7 +236,18 @@ export function parseEvent(rawBody: Buffer | string): LinqWebhookEvent | null {
     ) {
       return null;
     }
-    return parsed as LinqWebhookEvent;
+    const result = parsed as LinqWebhookEvent;
+    if ("amountNGN" in parsed && parsed.amountNGN !== undefined && parsed.amountNGN !== null) {
+      const sanitized = sanitizeWebhookAmountNgn(parsed.amountNGN);
+      if (sanitized.ok) {
+        result.amountNGN = sanitized.amount;
+      } else {
+        result.amountNGN = undefined;
+        result.skippedAmountReason = sanitized.reason;
+        result.rawAmountNGN = sanitized.raw;
+      }
+    }
+    return result;
   } catch {
     return null;
   }
