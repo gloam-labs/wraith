@@ -37,10 +37,11 @@ type Popular struct {
 
 // PopularParams are the optional filters for PopularAssets.
 type PopularParams struct {
-	Window string // e.g. "24h", "7d"
-	By     string // e.g. "volume", "count"
-	Limit  *int
-	Offset *int
+	Network string
+	Window  string // e.g. "24h", "7d"
+	By      string // e.g. "volume", "count"
+	Limit   *int
+	Offset  *int
 }
 
 func (p *PopularParams) query() url.Values {
@@ -48,6 +49,7 @@ func (p *PopularParams) query() url.Values {
 	if p == nil {
 		return q
 	}
+	wraith.AddString(q, "network", p.Network)
 	wraith.AddString(q, "window", p.Window)
 	wraith.AddString(q, "by", p.By)
 	wraith.AddInt(q, "limit", p.Limit)

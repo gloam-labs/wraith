@@ -124,7 +124,39 @@ balance can differ from the on-chain balance.
 | `tokens`    | `tokens.New(c)`       | `List`                                        |
 | `hostfn`    | `hostfn.New(c)`       | `Logs`                                        |
 
-Options: `wraith.WithHTTPClient(*http.Client)` and `wraith.WithHeader(k, v)`.
+Options: `wraith.WithHTTPClient(*http.Client)`, `wraith.WithHeader(k, v)`, and `wraith.WithNetwork(network)`.
+
+## Networks
+
+Wraith stores testnet and mainnet data in the same deployment. You can select the network either globally on the client or per call:
+
+### Default network for a client
+
+Use `wraith.WithNetwork` to set the default network for all requests made through that client:
+
+```go
+c := wraith.New("https://wraith.example.com", wraith.WithNetwork("mainnet"))
+```
+
+Valid values are `"testnet"` and `"mainnet"` (case-insensitive). Supplying an unknown network name is rejected client-side with a clear validation error before any HTTP request is sent.
+
+### Per-call override
+
+Every resource params struct has an optional `Network` field (`string`). When set, it overrides the client's default for that specific call by sending the `network` query parameter:
+
+```go
+// Read testnet on a client configured for mainnet:
+page, err := tc.Incoming(ctx, address, &transfers.ListParams{
+	Network: "testnet",
+	Limit:   wraith.IntPtr(50),
+})
+```
+
+### Breaking changes
+
+To support per-call network selection and filtering:
+- `accounts.Client.Summary(ctx, address, params *accounts.SummaryParams)` now takes an optional `*accounts.SummaryParams` containing `ContractID` and `Network`. Pass `nil` to preserve previous behaviour.
+- `status.Client.Get(ctx, params *status.GetParams)` now takes an optional `*status.GetParams` containing `Network`. Pass `nil` to preserve previous behaviour.
 
 ## Coverage
 
@@ -151,9 +183,9 @@ The full table — every client, and why each gap is open or deliberate — is
 [docs/client-coverage.md](../../docs/client-coverage.md). Change this row and
 that row in the same PR.
 
-Two per-client gaps sit outside that table because they are about how the calls
-behave, not which routes exist: the client cannot select a network or filter a
-summary (#412), and it drops the API's error code (#410).
+One per-client gap sits outside that table because it is about how the calls
+behave, not which routes exist: the client drops the API's error code (#410). (Network
+selection and summary filtering are implemented; see [Networks](#networks)).
 
 ## Development
 
