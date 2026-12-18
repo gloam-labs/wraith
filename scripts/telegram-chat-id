@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Read bot token from env or first CLI argument
+TOKEN="${TELEGRAM_BOT_TOKEN:-${1:-}}"
+
+if [ -z "$TOKEN" ]; then
+  echo "Usage: TELEGRAM_BOT_TOKEN=<token> $0" >&2
+  echo "   or: $0 <token>" >&2
+  echo "" >&2
+  echo "Fetches updates from Telegram to discover numeric chat IDs (e.g. for TELEGRAM_ADMIN_CHAT_ID)." >&2
+  echo "Note: The user (e.g. @Web3Sultan) must first open a private chat with the bot and send /start." >&2
+  exit 1
+fi
+
+echo "Querying Telegram getUpdates for bot token..." >&2
+RESPONSE=$(curl -s "https://api.telegram.org/bot${TOKEN}/getUpdates")
+
+node -e '
+const input = process.argv[1];
+try {
+  const data = JSON.parse(input);
+  if (!data.ok) {
+    console.error("Telegram API error:", data.description || "unknown error");
+    process.exit(1);
+  }
+  const results = data.result || [];
+  if (results.length === 0) {
+    console.log("No messages found. Have @Web3Sultan send /start to your bot first.");
+    process.exit(0);
+  }
+  console.log("Recent chat IDs:");
+  const seen = new Set();
+  for (const update of results) {
+    const msg = update.message || update.my_chat_member;
+    const chat = msg?.chat;
+    if (chat && !seen.has(chat.id)) {
+      seen.add(chat.id);
+      const username = chat.username ? `@${chat.username}` : "no username";
+      const name = [chat.first_name, chat.last_name].filter(Boolean).join(" ");
+      console.log(`- Chat ID: ${chat.id} (type: ${chat.type}, user: ${username}, name: "${name}")`);
+    }
+  }
+} catch (err) {
+  console.error("Failed to parse response:", err.message);
+  process.exit(1);
+}
+' "$RESPONSE"
