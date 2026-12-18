@@ -1,32 +1,79 @@
-# React + TypeScript + Vite
+# Portfolio Dashboard Example
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+A lightweight React + TypeScript + Vite portfolio tracker demonstrating how to connect to the Wraith REST API using plain `fetch`.
 
-Currently, two official plugins are available:
+This example is the companion code for the [Portfolio Tracker Recipe](../../docs/cookbook/portfolio.md).
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## What it Shows
 
-## React Compiler
+1. **Indexed Token Holdings (`GET /summary/:address`):**
+   - Displays summary cards for tokens touched by the account.
+   - Shows **Indexed Net Flow** (`displayNetFlow`), calculated as total received (`displayTotalReceived`) minus total sent (`displayTotalSent`) across ledgers indexed by Wraith.
+   - **Note on Balances:** Net flow represents transfer activity over the indexed history window. It is not an on-chain ledger balance query (see `src/api/accounts.ts` for architectural details).
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+2. **Recent Transfers (`GET /transfers/address/:address`):**
+   - Chronological table of token transfers involving the target address.
+   - Badges indicate direction and event type:
+     - `↓ IN`: incoming transfer from another address.
+     - `↑ OUT`: outgoing transfer to another address.
+     - `↓ MINT`: token issuance where sender (`fromAddress`) is `null`.
+     - `↑ BURN`: token burn or clawback where destination (`toAddress`) is `null`.
+   - Cursor-based pagination: displays a **Load more transfers** button powered by `nextCursor` when `hasMore` is true.
 
-## Expanding the Oxlint configuration
+3. **API Error Reporting:**
+   - Surfaces server-provided error messages directly from the Wraith API JSON response (`error` field) whenever a request fails.
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
+## Prerequisites
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+Run the Wraith backend locally with seeded test fixtures:
+
+```bash
+# In the repository root
+npm install
+npm run db:seed
+npm run dev
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+By default, the Wraith backend serves on `http://localhost:3000`.
+
+## Configuration
+
+The dashboard reads `VITE_API_URL` to locate the Wraith backend, falling back to `http://localhost:3000` when unset.
+
+To configure a custom URL, copy `.env.example` to `.env`:
+
+```bash
+cp .env.example .env
+```
+
+```env
+VITE_API_URL=http://localhost:3000
+```
+
+## Running the Example
+
+Navigate to this directory and start the Vite development server:
+
+```bash
+cd examples/portfolio-dashboard
+npm install
+npm run dev
+```
+
+Open `http://localhost:5173` in your browser.
+
+## Test Addresses
+
+The dashboard loads with test fixture `ALICE` from `src/fixtures.ts`. You can search any valid 56-character Stellar public key starting with `G`, such as:
+
+- **ALICE:** `GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF`
+- **BOB:** `GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBWWHF`
+- **CAROL:** `GCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCWWHF`
+
+## Building for Production
+
+Compile TypeScript and build the static assets with:
+
+```bash
+npm run build
+```
