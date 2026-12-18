@@ -498,6 +498,28 @@ export const moneyFailuresTotal = new Counter({
 });
 
 /**
+ * Webhook events where `amountNGN` was skipped because it was implausible,
+ * zero, out of band, or non-numeric.
+ *
+ * Bounded labels only: `reason` is one of "zero", "out_of_band", "non_numeric".
+ * Never an order id, an amount, or a provider message: unbounded labels would
+ * make /metrics grow indefinitely.
+ */
+export const linqWebhookSkippedAmountsTotal = new Counter({
+  name: "linq_webhook_skipped_amounts_total",
+  help:
+    "Linq webhook events where amountNGN was skipped due to being implausible or invalid",
+  labelNames: ["reason"] as const,
+  registers: [registry],
+});
+
+export type LinqSkippedAmountReason = "zero" | "out_of_band" | "non_numeric";
+
+export function recordLinqWebhookSkippedAmount(reason: LinqSkippedAmountReason): void {
+  linqWebhookSkippedAmountsTotal.inc({ reason });
+}
+
+/**
  * The highest ledger the indexer has committed, per network.
  *
  * A gauge, not a counter: it is a position, and comparing it against the chain

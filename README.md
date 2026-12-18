@@ -822,6 +822,7 @@ events_skipped_total{network="mainnet",reason="malformed"} 0
 | `http_requests_total` | counter | `method`, `route`, `status` | HTTP requests served. `route` is the full Express route *pattern* (e.g. `/search`, `/offramp/rate`, `/accounts/:address/transfers`), never the raw URL, so addresses and dynamic parameters never become label values; an unmatched request reports `route="unknown"`. |
 | `http_request_duration_seconds` | histogram | `method`, `route` | HTTP latency, 5 ms to 40 s. Labeled by method and full route pattern. No `status` label — the split is rarely worth the extra series. |
 | `provider_request_duration_seconds` | histogram | `provider`, `operation`, `outcome` | Time inside a payment-provider call (Linq), separately from the request. Same unit and buckets as the HTTP histogram: `http_request_duration_seconds - provider_request_duration_seconds` is wraith's own time. `operation` is a fixed list (`offramp_order`, `bill_pay`, …), never a URL. |
+| `linq_webhook_skipped_amounts_total` | counter | `reason` | Webhook events whose `amountNGN` was skipped because it was not plausible (`zero`, `out_of_band`, or `non_numeric`). The event's status is still applied to the order, but the amount is dropped so `settledNGN` is not written from it. |
 
 Standard `process_*` and `nodejs_*` metrics are exported alongside these.
 
