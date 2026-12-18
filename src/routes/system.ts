@@ -107,7 +107,7 @@ export function createSystemRouter(): Router {
       try {
         lastIndexed = await getLastIndexedLedger(net);
         const lag = lastIndexed !== null && latest !== null ? latest - lastIndexed : Infinity;
-        indexerCaughtUp = lag <= maxLag;
+        indexerCaughtUp = lag >= 0 && lag <= maxLag;
       } catch {
         indexerCaughtUp = false;
       }
