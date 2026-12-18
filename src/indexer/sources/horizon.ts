@@ -1,5 +1,6 @@
 import type { RawEvent } from "../../rpc";
 import type { EventSource } from "./rpc";
+import { xdr } from "@stellar/stellar-sdk";
 
 export type FetchLike = (input: string, init?: { headers?: Record<string, string> }) => Promise<{
   ok: boolean;
@@ -20,6 +21,7 @@ type HorizonEventPayload = {
   ledger_sequence?: number;
   ledgerClosedAt?: string;
   ledger_close_time?: string;
+  ledgerCloseTime?: string;
   contractId?: string;
   contract_id?: string;
   txHash?: string;
@@ -29,8 +31,41 @@ type HorizonEventPayload = {
   value?: unknown;
 };
 
-function resolveBaseUrl(): string {
-  throw new Error("[indexer] Horizon source configuration missing.");
+function isScVal(val: unknown): val is xdr.ScVal {
+  return (
+    val instanceof xdr.ScVal ||
+    (typeof val === "object" &&
+      val !== null &&
+      typeof (val as xdr.ScVal).switch === "function")
+  );
+}
+
+function toScVal(val: unknown): xdr.ScVal | null {
+  if (isScVal(val)) {
+    return val;
+  }
+  if (typeof val === "string" && val.length > 0) {
+    try {
+      return xdr.ScVal.fromXDR(val, "base64");
+    } catch {
+      return null;
+    }
+  }
+  if (Buffer.isBuffer(val)) {
+    try {
+      return xdr.ScVal.fromXDR(val);
+    } catch {
+      return null;
+    }
+  }
+  if (val instanceof Uint8Array) {
+    try {
+      return xdr.ScVal.fromXDR(Buffer.from(val));
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 function buildUrl(baseUrl: string, path: string, params: Record<string, string>): string {
@@ -40,16 +75,55 @@ function buildUrl(baseUrl: string, path: string, params: Record<string, string>)
   return `${baseUrl}${path}${query ? `?${query}` : ""}`;
 }
 
-function normalizeEvent(raw: HorizonEventPayload): RawEvent {
+function normalizeEvent(raw: HorizonEventPayload): RawEvent | null {
+  const id = raw.id ?? raw.paging_token;
+  if (!id || typeof id !== "string" || id.trim() === "") {
+    return null;
+  }
+
+  const contractId = raw.contractId ?? raw.contract_id;
+  if (!contractId || typeof contractId !== "string" || contractId.trim() === "") {
+    return null;
+  }
+
+  const ledger = raw.ledger ?? raw.ledger_sequence;
+  if (typeof ledger !== "number" || !Number.isInteger(ledger) || ledger <= 0) {
+    return null;
+  }
+
+  const ledgerClosedAt = raw.ledgerClosedAt ?? raw.ledger_close_time ?? raw.ledgerCloseTime;
+  if (!ledgerClosedAt || typeof ledgerClosedAt !== "string" || ledgerClosedAt.trim() === "") {
+    return null;
+  }
+
+  const rawTopics = raw.topic ?? raw.topics;
+  if (!Array.isArray(rawTopics)) {
+    return null;
+  }
+
+  const topic: xdr.ScVal[] = [];
+  for (const t of rawTopics) {
+    const scVal = toScVal(t);
+    if (!scVal) {
+      return null;
+    }
+    topic.push(scVal);
+  }
+
+  const value = toScVal(raw.value);
+  if (!value) {
+    return null;
+  }
+
   return {
-    id: raw.id ?? raw.paging_token ?? "",
+    id,
     type: "contract",
-    ledger: raw.ledger ?? raw.ledger_sequence ?? 0,
-    ledgerClosedAt: raw.ledgerClosedAt ?? raw.ledger_close_time ?? new Date().toISOString(),
-    contractId: raw.contractId ?? raw.contract_id ?? "",
+    ledger,
+    ledgerClosedAt,
+    contractId,
     txHash: raw.txHash ?? raw.tx_hash ?? "",
-    topic: (raw.topic ?? raw.topics ?? []) as RawEvent["topic"],
-    value: raw.value as RawEvent["value"],
+    topic,
+    value,
   };
 }
 
@@ -98,22 +172,44 @@ export function createHorizonSource(config: HorizonSourceConfig): EventSource {
         end_ledger: String(endLedger),
         limit: String(limit),
       });
-      if (contractIds.length > 0) {
-        // Append rather than rebuild to keep the helper simple.
-        const contracted = `${url}${url.includes("?") ? "&" : "?"}contract_ids=${encodeURIComponent(contractIds.join(","))}`;
-        return fetchJson<{ records?: HorizonEventPayload[]; _embedded?: { records?: HorizonEventPayload[] } }>(contracted, fetchImpl).then((payload) => {
-          const records = payload.records ?? payload._embedded?.records ?? [];
-          const events = records.map(normalizeEvent).filter((event) => event.id && event.contractId);
-          const highestLedger = events.reduce((max, event) => Math.max(max, event.ledger), startLedger);
 
-          return { events, highestLedger };
-        });
+      const targetUrl =
+        contractIds.length > 0
+          ? `${url}${url.includes("?") ? "&" : "?"}contract_ids=${encodeURIComponent(contractIds.join(","))}`
+          : url;
+
+      const payload = await fetchJson<{
+        records?: HorizonEventPayload[];
+        _embedded?: { records?: HorizonEventPayload[] };
+      }>(targetUrl, fetchImpl);
+
+      const records = payload.records ?? payload._embedded?.records ?? [];
+      let droppedCount = 0;
+      let maxAllowedLedger = Infinity;
+      const events: RawEvent[] = [];
+
+      for (const record of records) {
+        const normalized = normalizeEvent(record);
+        if (!normalized) {
+          droppedCount++;
+          const rawLedger = record.ledger ?? record.ledger_sequence;
+          const droppedLedger =
+            typeof rawLedger === "number" && Number.isInteger(rawLedger) && rawLedger > 0
+              ? rawLedger
+              : startLedger;
+          maxAllowedLedger = Math.min(maxAllowedLedger, droppedLedger);
+          continue;
+        }
+
+        events.push(normalized);
       }
 
-      const payload = await fetchJson<{ records?: HorizonEventPayload[]; _embedded?: { records?: HorizonEventPayload[] } }>(url, fetchImpl);
-      const records = payload.records ?? payload._embedded?.records ?? [];
-      const events = records.map(normalizeEvent).filter((event) => event.id && event.contractId);
-      const highestLedger = events.reduce((max, event) => Math.max(max, event.ledger), startLedger);
+      if (droppedCount > 0) {
+        console.warn(`[indexer/horizon] Dropped ${droppedCount} invalid or unreadable record(s).`);
+      }
+
+      const normalHighest = events.reduce((max, event) => Math.max(max, event.ledger), startLedger);
+      const highestLedger = Math.min(maxAllowedLedger, normalHighest);
 
       return { events, highestLedger };
     },

@@ -241,7 +241,12 @@ export function createLoopState(network: Network): LoopState {
       network,
       // Horizon is per-network for the same reason as RPC: one shared
       // HORIZON_URL would let a failover cross chains.
-      horizonUrl: process.env[`HORIZON_URL_${suffix}`] ?? process.env.HORIZON_URL,
+      // Require explicit opt-in so a URL configured for another purpose
+      // (e.g. price feeds or Discord) does not activate fallback indexing (#368).
+      horizonUrl:
+        process.env.HORIZON_EVENTS_FALLBACK === "true"
+          ? (process.env[`HORIZON_URL_${suffix}`] ?? process.env.HORIZON_URL)
+          : undefined,
       horizonEventsPath: process.env.HORIZON_EVENTS_PATH,
       fetchImpl: (globalThis as { fetch?: (input: string, init?: unknown) => Promise<unknown> }).fetch as unknown as (
         input: string,
