@@ -688,6 +688,30 @@ export function setDiscordOldestUncheckedAge(seconds: number): void {
   discordOldestUncheckedAgeSeconds.set(Math.max(0, seconds));
 }
 
+/**
+ * Contract tombstone check outcomes by network and outcome (#444).
+ *
+ * Fixed label set:
+ * - network: testnet | mainnet | etc.
+ * - outcome: live | expired | not_found | failed
+ *
+ * Contract IDs are never put into metric labels.
+ */
+export const tombstoneChecksTotal = new Counter({
+  name: "tombstone_checks_total",
+  help: "Total contract tombstone liveness checks by network and outcome",
+  labelNames: ["network", "outcome"] as const,
+  registers: [registry],
+});
+
+export function recordTombstoneCheck(
+  network: Network | string,
+  outcome: "live" | "expired" | "not_found" | "failed",
+  count = 1,
+): void {
+  tombstoneChecksTotal.inc({ network, outcome }, count);
+}
+
 /** Serialize the registry in Prometheus text exposition format. */
 export function renderMetrics(): Promise<string> {
   return registry.metrics();
