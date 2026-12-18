@@ -39,10 +39,27 @@ type Summary struct {
 	Assets  []AssetHolding `json:"assets"`
 }
 
+// SummaryParams holds optional filters for the Summary endpoint.
+type SummaryParams struct {
+	ContractID string
+	Network    string
+}
+
+func (p *SummaryParams) Query() url.Values {
+	q := url.Values{}
+	if p == nil {
+		return q
+	}
+	wraith.AddString(q, "contractId", p.ContractID)
+	wraith.AddString(q, "network", p.Network)
+	return q
+}
+
 // Summary returns an account's per-asset holdings (GET /accounts/{address}/summary).
-func (a *Client) Summary(ctx context.Context, address string) (*Summary, error) {
+// Pass nil params to retrieve all assets under the client's default network.
+func (a *Client) Summary(ctx context.Context, address string, params *SummaryParams) (*Summary, error) {
 	var summary Summary
-	if err := a.c.Get(ctx, "/accounts/"+url.PathEscape(address)+"/summary", nil, &summary); err != nil {
+	if err := a.c.Get(ctx, "/accounts/"+url.PathEscape(address)+"/summary", params.Query(), &summary); err != nil {
 		return nil, err
 	}
 	return &summary, nil

@@ -21,12 +21,27 @@ import (
 // DefaultTimeout is applied when no custom *http.Client is supplied.
 const DefaultTimeout = 30 * time.Second
 
+// ValidNetworks lists the networks accepted by the Wraith API.
+var ValidNetworks = []string{"testnet", "mainnet"}
+
+// ValidateNetwork checks that network is a recognised Stellar network name
+// ("testnet" or "mainnet", case-insensitive).
+func ValidateNetwork(network string) error {
+	normalised := strings.ToLower(strings.TrimSpace(network))
+	if normalised == "testnet" || normalised == "mainnet" {
+		return nil
+	}
+	return fmt.Errorf("wraith: invalid network %q: valid values are %s", network, strings.Join(ValidNetworks, ", "))
+}
+
 // Client is a thin, shared HTTP wrapper over the Wraith REST API. It is safe
 // for concurrent use.
 type Client struct {
-	baseURL    string
-	httpClient *http.Client
-	headers    map[string]string
+	baseURL        string
+	httpClient     *http.Client
+	headers        map[string]string
+	defaultNetwork string
+	networkErr     error
 }
 
 // Option configures a Client.
@@ -46,6 +61,16 @@ func WithHTTPClient(h *http.Client) Option {
 func WithHeader(key, value string) Option {
 	return func(c *Client) {
 		c.headers[key] = value
+	}
+}
+
+// WithNetwork sets the default network ("testnet" or "mainnet") for every
+// request made through that client. If an invalid network is supplied, requests
+// fail immediately with a validation error before sending any HTTP traffic.
+func WithNetwork(network string) Option {
+	return func(c *Client) {
+		c.defaultNetwork = strings.ToLower(strings.TrimSpace(network))
+		c.networkErr = ValidateNetwork(network)
 	}
 }
 
@@ -82,8 +107,30 @@ func (e *APIError) Error() string {
 // status yields an *APIError. It is exported so resource packages in this
 // module can share one transport.
 func (c *Client) Get(ctx context.Context, path string, query url.Values, out any) error {
+	if c.networkErr != nil {
+		return c.networkErr
+	}
+
+	// Clone query to avoid mutating caller's url.Values.
+	q := url.Values{}
+	if query != nil {
+		q = make(url.Values, len(query))
+		for k, v := range query {
+			q[k] = append([]string(nil), v...)
+		}
+	}
+
+	if netParam := q.Get("network"); netParam != "" {
+		if err := ValidateNetwork(netParam); err != nil {
+			return err
+		}
+		q.Set("network", strings.ToLower(strings.TrimSpace(netParam)))
+	} else if c.defaultNetwork != "" {
+		q.Set("network", c.defaultNetwork)
+	}
+
 	u := c.baseURL + path
-	if enc := query.Encode(); enc != "" {
+	if enc := q.Encode(); enc != "" {
 		u += "?" + enc
 	}
 
