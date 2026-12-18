@@ -23,12 +23,109 @@ function address(n: number): string {
 const ALICE = address(43901);
 const BOB = address(43902);
 
+function splitSqlStatements(sqlText: string): string[] {
+  const statements: string[] = [];
+  let current: string[] = [];
+  let inDollarQuote = false;
+  let inSingleQuote = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+  let i = 0;
+  const n = sqlText.length;
+
+  while (i < n) {
+    if (!inDollarQuote && !inSingleQuote) {
+      if (!inLineComment && !inBlockComment) {
+        if (sqlText.slice(i, i + 2) === "--") {
+          inLineComment = true;
+          current.push(sqlText.slice(i, i + 2));
+          i += 2;
+          continue;
+        } else if (sqlText.slice(i, i + 2) === "/*") {
+          inBlockComment = true;
+          current.push(sqlText.slice(i, i + 2));
+          i += 2;
+          continue;
+        }
+      } else if (inLineComment) {
+        if (sqlText[i] === "\n") {
+          inLineComment = false;
+        }
+        current.push(sqlText[i]);
+        i += 1;
+        continue;
+      } else if (inBlockComment) {
+        if (sqlText.slice(i, i + 2) === "*/") {
+          inBlockComment = false;
+          current.push(sqlText.slice(i, i + 2));
+          i += 2;
+          continue;
+        }
+        current.push(sqlText[i]);
+        i += 1;
+        continue;
+      }
+    }
+
+    if (!inSingleQuote && !inLineComment && !inBlockComment) {
+      if (sqlText.slice(i, i + 2) === "$$") {
+        inDollarQuote = !inDollarQuote;
+        current.push(sqlText.slice(i, i + 2));
+        i += 2;
+        continue;
+      }
+    }
+
+    if (!inDollarQuote && !inLineComment && !inBlockComment) {
+      if (sqlText[i] === "'") {
+        if (i + 1 < n && sqlText[i + 1] === "'") {
+          current.push("''");
+          i += 2;
+          continue;
+        }
+        inSingleQuote = !inSingleQuote;
+        current.push("'");
+        i += 1;
+        continue;
+      }
+    }
+
+    if (
+      sqlText[i] === ";" &&
+      !inDollarQuote &&
+      !inSingleQuote &&
+      !inLineComment &&
+      !inBlockComment
+    ) {
+      const stmt = current.join("").trim();
+      if (stmt) {
+        statements.push(stmt);
+      }
+      current = [];
+      i += 1;
+      continue;
+    }
+
+    current.push(sqlText[i]);
+    i += 1;
+  }
+
+  const remainder = current.join("").trim();
+  if (remainder) {
+    statements.push(remainder);
+  }
+  return statements;
+}
+
 describe("OHLC aggregate tables and refresh functions", () => {
   beforeAll(async () => {
     // Read and apply sql/001_ohlc_aggregates.sql
     const sqlPath = resolve(__dirname, "../../sql/001_ohlc_aggregates.sql");
     const sqlContent = readFileSync(sqlPath, "utf8");
-    await prisma.$executeRawUnsafe(sqlContent);
+    const statements = splitSqlStatements(sqlContent);
+    for (const statement of statements) {
+      await prisma.$executeRawUnsafe(statement);
+    }
 
     // Clean up test data
     await prisma.tokenTransfer.deleteMany({
