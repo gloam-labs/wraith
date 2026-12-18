@@ -9,7 +9,7 @@
  * too old to say what it is sending gets told.
  */
 
-import { configuredFees, feeForAmount, parseDecimal } from "../api/fees";
+import { configuredFees, feeForAmount, parseDecimal, _resetWarnedFloorAboveCap } from "../api/fees";
 
 const DESTINATION = "GB3JS2AJZ3FKIGVOOPXDEYYR3XOHQA474WGCYAMNFSGX6OW5HGWCKUZW";
 const ISSUER = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
@@ -31,6 +31,7 @@ beforeEach(() => {
   for (const key of FEE_ENV) delete process.env[key];
   process.env.VEIL_FEE_DESTINATION = DESTINATION;
   process.env.VEIL_FEE_ASSET_ISSUER = ISSUER;
+  _resetWarnedFloorAboveCap();
 });
 
 afterAll(() => {
@@ -212,5 +213,113 @@ describe("configuredFees", () => {
     process.env.VEIL_FEE_AMOUNT = "0.1";
 
     expect(configuredFees(100)).toEqual({});
+  });
+
+  describe("floor above cap (#460)", () => {
+    let warnSpy: jest.SpyInstance;
+
+    beforeEach(() => {
+      warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      warnSpy.mockRestore();
+    });
+
+    it("drops issued asset fee when VEIL_FEE_MIN is above VEIL_FEE_MAX", () => {
+      process.env.VEIL_FEE_PERCENT = "1";
+      process.env.VEIL_FEE_MIN = "5";
+      process.env.VEIL_FEE_MAX = "1";
+
+      const fees = configuredFees(100);
+      expect(fees["USDC"]).toBeUndefined();
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy.mock.calls[0][0]).toContain("VEIL_FEE_MIN");
+      expect(warnSpy.mock.calls[0][0]).toContain("VEIL_FEE_MAX");
+      expect(warnSpy.mock.calls[0][0]).toContain("USDC");
+    });
+
+    it("drops issued asset fee when inherited floor (VEIL_FEE_AMOUNT) is above VEIL_FEE_MAX", () => {
+      process.env.VEIL_FEE_PERCENT = "1";
+      process.env.VEIL_FEE_AMOUNT = "5";
+      process.env.VEIL_FEE_MAX = "1";
+
+      const fees = configuredFees(100);
+      expect(fees["USDC"]).toBeUndefined();
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy.mock.calls[0][0]).toContain("VEIL_FEE_AMOUNT");
+      expect(warnSpy.mock.calls[0][0]).toContain("VEIL_FEE_MAX");
+      expect(warnSpy.mock.calls[0][0]).toContain("USDC");
+    });
+
+    it("drops XLM fee when VEIL_FEE_MIN_XLM is above VEIL_FEE_MAX_XLM", () => {
+      process.env.VEIL_FEE_PERCENT = "1";
+      process.env.VEIL_FEE_MIN_XLM = "10";
+      process.env.VEIL_FEE_MAX_XLM = "2";
+
+      const fees = configuredFees(100);
+      expect(fees["XLM"]).toBeUndefined();
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy.mock.calls[0][0]).toContain("VEIL_FEE_MIN_XLM");
+      expect(warnSpy.mock.calls[0][0]).toContain("VEIL_FEE_MAX_XLM");
+      expect(warnSpy.mock.calls[0][0]).toContain("XLM");
+    });
+
+    it("drops XLM fee when inherited floor (VEIL_FEE_AMOUNT_XLM) is above VEIL_FEE_MAX_XLM", () => {
+      process.env.VEIL_FEE_PERCENT = "1";
+      process.env.VEIL_FEE_AMOUNT_XLM = "10";
+      process.env.VEIL_FEE_MAX_XLM = "2";
+
+      const fees = configuredFees(100);
+      expect(fees["XLM"]).toBeUndefined();
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy.mock.calls[0][0]).toContain("VEIL_FEE_AMOUNT_XLM");
+      expect(warnSpy.mock.calls[0][0]).toContain("VEIL_FEE_MAX_XLM");
+      expect(warnSpy.mock.calls[0][0]).toContain("XLM");
+    });
+
+    it("keeps the fee when floor is equal to cap (fixed fee)", () => {
+      process.env.VEIL_FEE_PERCENT = "1";
+      process.env.VEIL_FEE_MIN = "2";
+      process.env.VEIL_FEE_MAX = "2";
+      process.env.VEIL_FEE_MIN_XLM = "5";
+      process.env.VEIL_FEE_MAX_XLM = "5";
+
+      const fees = configuredFees(100);
+      expect(fees["USDC"]).toMatchObject({ amount: "2", min: "2", max: "2" });
+      expect(fees["XLM"]).toMatchObject({ amount: "5", min: "5", max: "5" });
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it("logs only once per process per asset, not on every request", () => {
+      process.env.VEIL_FEE_PERCENT = "1";
+      process.env.VEIL_FEE_MIN = "5";
+      process.env.VEIL_FEE_MAX = "1";
+      process.env.VEIL_FEE_MIN_XLM = "10";
+      process.env.VEIL_FEE_MAX_XLM = "2";
+
+      // 5 repeated calls
+      for (let i = 0; i < 5; i++) {
+        const fees = configuredFees(100);
+        expect(fees).toEqual({});
+      }
+
+      // Exactly 1 log for USDC and 1 log for XLM = 2 warnings total
+      expect(warnSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not drop a valid asset fee when another asset has floor above cap", () => {
+      process.env.VEIL_FEE_PERCENT = "1";
+      // Invalid USDC
+      process.env.VEIL_FEE_MIN = "5";
+      process.env.VEIL_FEE_MAX = "1";
+      // Valid XLM
+      process.env.VEIL_FEE_MIN_XLM = "1";
+      process.env.VEIL_FEE_MAX_XLM = "10";
+
+      const fees = configuredFees(100);
+      expect(fees["USDC"]).toBeUndefined();
+      expect(fees["XLM"]).toMatchObject({ amount: "1", min: "1", max: "10" });
+    });
   });
 });
