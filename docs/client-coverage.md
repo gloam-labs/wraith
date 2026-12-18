@@ -41,14 +41,12 @@ reason this file exists:
 Both are wider than any single row above, so they are recorded here rather than
 repeated down the table:
 
-- **Network.** The read routes take `network` (or the `X-Network` header).
-  Go (#412) still has no way to pass it at all. Python takes `network` on
-  `WraithClient` as a default and on each method as an override, sent as the
-  query parameter (#411).
-  react-query takes a `network` option on `createWraithClient` (sent as
-  `X-Network`, overridable per hook via `query.network`) and includes the
-  effective network in every cache key, so one `QueryClient` pointed at two
-  chains keeps their entries apart (#413).
+- **Network.** The read routes take 
+etwork (or the X-Network header):
+  Go can select a default network via WithNetwork or override per call (#412);
+  Python (#411) has no way to pass it at all, and react-query's only route in is
+  a client-level header that no cache key includes, so one QueryClient pointed
+  at two chains serves one chain's answer for the other (#413).
 - **Writes.** Python can create and delete webhook subscriptions; Go and
   react-query can only list subscriptions and deliveries. Only react-query can
   place an offramp order and read it back with its token (#308); Go and Python

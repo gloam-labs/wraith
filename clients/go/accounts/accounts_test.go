@@ -22,7 +22,7 @@ func TestSummary(t *testing.T) {
 	defer srv.Close()
 
 	c := accounts.New(wraith.New(srv.URL))
-	sum, err := c.Summary(context.Background(), "GABC")
+	sum, err := c.Summary(context.Background(), "GABC", nil)
 	if err != nil {
 		t.Fatalf("Summary: %v", err)
 	}
@@ -31,6 +31,35 @@ func TestSummary(t *testing.T) {
 	}
 	if sum.Assets[0].Net != "20" || sum.Assets[0].TxCount != 3 {
 		t.Errorf("unexpected holding: %+v", sum.Assets[0])
+	}
+}
+
+func TestSummaryWithParams(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/accounts/GABC/summary" {
+			t.Errorf("path = %q", r.URL.Path)
+		}
+		if q := r.URL.Query().Get("contractId"); q != "CABC" {
+			t.Errorf("contractId = %q, want CABC", q)
+		}
+		if q := r.URL.Query().Get("network"); q != "mainnet" {
+			t.Errorf("network = %q, want mainnet", q)
+		}
+		w.Header().Set("content-type", "application/json")
+		_, _ = w.Write([]byte(`{"address":"GABC","assets":[{"contractId":"CABC","totalSent":"10","totalReceived":"30","net":"20","txCount":3}]}`))
+	}))
+	defer srv.Close()
+
+	c := accounts.New(wraith.New(srv.URL))
+	sum, err := c.Summary(context.Background(), "GABC", &accounts.SummaryParams{
+		ContractID: "CABC",
+		Network:    "mainnet",
+	})
+	if err != nil {
+		t.Fatalf("Summary: %v", err)
+	}
+	if sum.Address != "GABC" || len(sum.Assets) != 1 {
+		t.Fatalf("unexpected summary: %+v", sum)
 	}
 }
 

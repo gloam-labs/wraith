@@ -218,3 +218,73 @@ func TestWithCopiesTheClient(t *testing.T) {
 		t.Errorf("copy lost a header: %q", v)
 	}
 }
+
+func TestWithNetworkDefault(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("network"); got != "testnet" {
+			t.Errorf("network = %q, want testnet", got)
+		}
+		w.Header().Set("content-type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	c := wraith.New(srv.URL, wraith.WithNetwork("testnet"))
+	if err := c.Get(context.Background(), "/test", nil, nil); err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+}
+
+func TestWithNetworkOverride(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("network"); got != "mainnet" {
+			t.Errorf("network = %q, want mainnet (override beats default)", got)
+		}
+		w.Header().Set("content-type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	c := wraith.New(srv.URL, wraith.WithNetwork("testnet"))
+	q := url.Values{"network": {"mainnet"}}
+	if err := c.Get(context.Background(), "/test", q, nil); err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+}
+
+func TestWithNetworkInvalidRejectedBeforeRequest(t *testing.T) {
+	hitServer := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hitServer = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	c := wraith.New(srv.URL, wraith.WithNetwork("not-a-network"))
+	err := c.Get(context.Background(), "/test", nil, nil)
+	if err == nil {
+		t.Fatal("expected error for invalid network, got nil")
+	}
+	if hitServer {
+		t.Errorf("request reached server; should have been rejected client-side before any request")
+	}
+}
+
+func TestCallNetworkInvalidRejectedBeforeRequest(t *testing.T) {
+	hitServer := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hitServer = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	c := wraith.New(srv.URL, wraith.WithNetwork("testnet"))
+	q := url.Values{"network": {"bogus"}}
+	err := c.Get(context.Background(), "/test", q, nil)
+	if err == nil {
+		t.Fatal("expected error for invalid query network override, got nil")
+	}
+	if hitServer {
+		t.Errorf("request reached server; should have been rejected client-side before any request")
+	}
+}

@@ -3,6 +3,7 @@ package status
 
 import (
 	"context"
+	"net/url"
 
 	"github.com/Miracle656/wraith/clients/go/wraith"
 )
@@ -44,10 +45,25 @@ type Status struct {
 	Networks          map[string]NetworkStatus `json:"networks"`
 }
 
+// GetParams holds optional filters for the status endpoint.
+type GetParams struct {
+	Network string
+}
+
+func (p *GetParams) query() url.Values {
+	q := url.Values{}
+	if p == nil {
+		return q
+	}
+	wraith.AddString(q, "network", p.Network)
+	return q
+}
+
 // Get returns the current indexer status (GET /status).
-func (s *Client) Get(ctx context.Context) (*Status, error) {
+// Pass nil params to use the client's default network.
+func (s *Client) Get(ctx context.Context, params *GetParams) (*Status, error) {
 	var st Status
-	if err := s.c.Get(ctx, "/status", nil, &st); err != nil {
+	if err := s.c.Get(ctx, "/status", params.query(), &st); err != nil {
 		return nil, err
 	}
 	return &st, nil
