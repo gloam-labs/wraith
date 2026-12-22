@@ -6,6 +6,7 @@ import {
   Account,
   Networks,
   xdr,
+  rpc as RPC,
 } from "@stellar/stellar-sdk";
 import type { RawEvent } from "../rpc";
 import { getRpc } from "../rpc";
@@ -212,10 +213,17 @@ export function parseNftEvents(
 
 // ─── Metadata fetch ───────────────────────────────────────────────────────────
 
+export const NFT_METADATA_SIMULATION_SOURCE =
+  "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+
 /**
  * Lazily fetch NFT metadata by simulating contract calls.
  * Tries `token_uri(token_id)` and `name()` — both optional by spec.
- * Never throws; returns whatever could be fetched.
+ *
+ * Distinguishes "contract has no such function" (simulation error or void
+ * result returned by RPC) from "the call could not be made" (RPC transport
+ * or network error thrown). Throws on transport failures so the caller can
+ * avoid caching false negatives and retry on a later cycle.
  */
 export async function fetchNftMetadata(
   contractId: string,
@@ -230,42 +238,38 @@ export async function fetchNftMetadata(
   const networkPassphrase = net === "mainnet" ? Networks.PUBLIC : Networks.TESTNET;
 
   // Any valid address works as a simulation source — it doesn't need funds.
-  const dummy = new Account(
-    "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
-    "0"
-  );
+  // Re-uses the canonical dummy account from src/rpc.ts.
+  const dummy = new Account(NFT_METADATA_SIMULATION_SOURCE, "0");
   const contract = new Contract(contractId);
   const rpc = getRpc(net);
   const result: NftMetadataPayload = {};
 
-  // Try token_uri(token_id)
-  try {
-    const tx = new TransactionBuilder(dummy, { fee: "100", networkPassphrase })
-      .addOperation(contract.call("token_uri", tokenIdScVal))
-      .setTimeout(30)
-      .build();
-    const sim = await rpc.simulateTransaction(tx);
-    if ("result" in sim && sim.result) {
-      const val = scValToNative(sim.result.retval);
-      if (typeof val === "string") result.tokenUri = val;
-    }
-  } catch {
-    // function absent or simulation failure — skip silently
+  const txUri = new TransactionBuilder(dummy, { fee: "100", networkPassphrase })
+    .addOperation(contract.call("token_uri", tokenIdScVal))
+    .setTimeout(30)
+    .build();
+
+  const txName = new TransactionBuilder(dummy, { fee: "100", networkPassphrase })
+    .addOperation(contract.call("name"))
+    .setTimeout(30)
+    .build();
+
+  // Simulate both calls concurrently. If the RPC transport fails (network error,
+  // timeout, HTTP 5xx), the call could not be made — propagate the throw so
+  // indexer enrichment does not write a negative cache entry (#366).
+  const [simUri, simName] = await Promise.all([
+    rpc.simulateTransaction(txUri),
+    rpc.simulateTransaction(txName),
+  ]);
+
+  if (RPC.Api.isSimulationSuccess(simUri) && simUri.result) {
+    const val = scValToNative(simUri.result.retval);
+    if (typeof val === "string") result.tokenUri = val;
   }
 
-  // Try name() for the collection name
-  try {
-    const tx = new TransactionBuilder(dummy, { fee: "100", networkPassphrase })
-      .addOperation(contract.call("name"))
-      .setTimeout(30)
-      .build();
-    const sim = await rpc.simulateTransaction(tx);
-    if ("result" in sim && sim.result) {
-      const val = scValToNative(sim.result.retval);
-      if (typeof val === "string") result.name = val;
-    }
-  } catch {
-    // function absent or simulation failure — skip silently
+  if (RPC.Api.isSimulationSuccess(simName) && simName.result) {
+    const val = scValToNative(simName.result.retval);
+    if (typeof val === "string") result.name = val;
   }
 
   return result;

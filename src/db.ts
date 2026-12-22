@@ -656,17 +656,35 @@ export async function upsertNftTransfers(
   return result.count;
 }
 
+export const NFT_EMPTY_METADATA_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
 export async function getNftMetadata(
   contractId: string,
   tokenId: string,
-  network?: Network
+  network?: Network,
+  maxEmptyAgeMs: number = NFT_EMPTY_METADATA_MAX_AGE_MS
 ): Promise<{ name: string | null; tokenUri: string | null } | null> {
-  return prisma.nftMetadata.findUnique({
+  const row = await prisma.nftMetadata.findUnique({
     where: {
       network_contractId_tokenId: { network: resolveNetwork(network), contractId, tokenId },
     },
-    select: { name: true, tokenUri: true },
+    select: { name: true, tokenUri: true, fetchedAt: true },
   });
+  if (!row) return null;
+
+  // Empty metadata rows (both name and tokenUri null) are treated as uncached once
+  // they exceed maxEmptyAgeMs (default 24h), allowing retries without querying
+  // RPC on every batch (#366). Populated rows remain cached indefinitely.
+  if (row.name === null && row.tokenUri === null) {
+    const fetchedAtMs =
+      row.fetchedAt instanceof Date ? row.fetchedAt.getTime() : new Date(row.fetchedAt).getTime();
+    const ageMs = Date.now() - fetchedAtMs;
+    if (ageMs > maxEmptyAgeMs) {
+      return null;
+    }
+  }
+
+  return { name: row.name, tokenUri: row.tokenUri };
 }
 
 /**

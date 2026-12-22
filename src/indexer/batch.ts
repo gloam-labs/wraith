@@ -197,7 +197,7 @@ export async function processEventBatch(
       {
         getCached: (contractId, tokenId) => getNftMetadata(contractId, tokenId, net),
         fetch: (contractId, tokenIdScVal) =>
-          fetchNftMetadata(contractId, tokenIdScVal, net).catch(() => ({})),
+          fetchNftMetadata(contractId, tokenIdScVal, net),
         upsert: (contractId, tokenId, meta) => upsertNftMetadata(contractId, tokenId, meta, net),
       },
       {
