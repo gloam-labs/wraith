@@ -7,6 +7,8 @@ import {
   computeSignature,
   verifySignature,
   parseEvent,
+  sanitizeWebhookAmountNgn,
+  MAX_PLAUSIBLE_NGN,
 } from "../../linq/webhook";
 
 const SECRET = "whsec_test_secret";
@@ -82,4 +84,122 @@ describe("Linq webhook parsing", () => {
     expect(parseEvent("not json")).toBeNull();
     expect(parseEvent("")).toBeNull();
   });
+
+  it("converts a plain decimal string amountNGN to a number", () => {
+    const event = parseEvent(
+      JSON.stringify({
+        event: "order.completed",
+        orderId: "ord-1",
+        amountNGN: "82750.50",
+      }),
+    );
+    expect(event).not.toBeNull();
+    expect(event?.amountNGN).toBe(82750.5);
+    expect(event?.skippedAmountReason).toBeUndefined();
+  });
+
+  it("identifies an amountNGN of 0 and sets skippedAmountReason to zero", () => {
+    const event = parseEvent(
+      JSON.stringify({
+        event: "order.failed",
+        orderId: "ord-1",
+        amountNGN: 0,
+      }),
+    );
+    expect(event).not.toBeNull();
+    expect(event?.amountNGN).toBeUndefined();
+    expect(event?.skippedAmountReason).toBe("zero");
+    expect(event?.rawAmountNGN).toBe(0);
+  });
+
+  it("identifies out of band amounts and sets skippedAmountReason", () => {
+    const high = parseEvent(
+      JSON.stringify({
+        event: "order.completed",
+        orderId: "ord-1",
+        amountNGN: MAX_PLAUSIBLE_NGN + 1,
+      }),
+    );
+    expect(high?.amountNGN).toBeUndefined();
+    expect(high?.skippedAmountReason).toBe("out_of_band");
+
+    const negative = parseEvent(
+      JSON.stringify({
+        event: "order.completed",
+        orderId: "ord-1",
+        amountNGN: "-500",
+      }),
+    );
+    expect(negative?.amountNGN).toBeUndefined();
+    expect(negative?.skippedAmountReason).toBe("out_of_band");
+  });
+
+  it("treats nonsense and non-numeric amounts as no usable amount without dropping event", () => {
+    const garbage = parseEvent(
+      JSON.stringify({
+        event: "order.completed",
+        orderId: "ord-1",
+        amountNGN: "garbage",
+      }),
+    );
+    expect(garbage).not.toBeNull();
+    expect(garbage?.event).toBe("order.completed");
+    expect(garbage?.amountNGN).toBeUndefined();
+    expect(garbage?.skippedAmountReason).toBe("non_numeric");
+
+    const obj = parseEvent(
+      JSON.stringify({
+        event: "order.completed",
+        orderId: "ord-1",
+        amountNGN: { fake: true },
+      }),
+    );
+    expect(obj?.amountNGN).toBeUndefined();
+    expect(obj?.skippedAmountReason).toBe("non_numeric");
+  });
 });
+
+describe("sanitizeWebhookAmountNgn", () => {
+  it("accepts valid positive numbers within band", () => {
+    expect(sanitizeWebhookAmountNgn(100)).toEqual({ ok: true, amount: 100 });
+    expect(sanitizeWebhookAmountNgn(MAX_PLAUSIBLE_NGN)).toEqual({
+      ok: true,
+      amount: MAX_PLAUSIBLE_NGN,
+    });
+  });
+
+  it("accepts plain decimal strings", () => {
+    expect(sanitizeWebhookAmountNgn("2500.75")).toEqual({ ok: true, amount: 2500.75 });
+    expect(sanitizeWebhookAmountNgn(" 5000 ")).toEqual({ ok: true, amount: 5000 });
+  });
+
+  it("returns undefined amount when null or undefined", () => {
+    expect(sanitizeWebhookAmountNgn(undefined)).toEqual({ ok: true, amount: undefined });
+    expect(sanitizeWebhookAmountNgn(null)).toEqual({ ok: true, amount: undefined });
+  });
+
+  it("rejects zero with reason zero", () => {
+    expect(sanitizeWebhookAmountNgn(0)).toEqual({ ok: false, reason: "zero", raw: 0 });
+    expect(sanitizeWebhookAmountNgn("0")).toEqual({ ok: false, reason: "zero", raw: "0" });
+    expect(sanitizeWebhookAmountNgn("0.00")).toEqual({ ok: false, reason: "zero", raw: "0.00" });
+  });
+
+  it("rejects out of band numbers with reason out_of_band", () => {
+    expect(sanitizeWebhookAmountNgn(-1)).toEqual({ ok: false, reason: "out_of_band", raw: -1 });
+    expect(sanitizeWebhookAmountNgn(MAX_PLAUSIBLE_NGN + 1)).toEqual({
+      ok: false,
+      reason: "out_of_band",
+      raw: MAX_PLAUSIBLE_NGN + 1,
+    });
+  });
+
+  it("rejects non-numeric values with reason non_numeric", () => {
+    expect(sanitizeWebhookAmountNgn("abc")).toEqual({ ok: false, reason: "non_numeric", raw: "abc" });
+    expect(sanitizeWebhookAmountNgn("12.34.56")).toEqual({ ok: false, reason: "non_numeric", raw: "12.34.56" });
+    expect(sanitizeWebhookAmountNgn(NaN)).toEqual({ ok: false, reason: "non_numeric", raw: NaN });
+    expect(sanitizeWebhookAmountNgn(Infinity)).toEqual({ ok: false, reason: "non_numeric", raw: Infinity });
+    expect(sanitizeWebhookAmountNgn({})).toEqual({ ok: false, reason: "non_numeric", raw: {} });
+    expect(sanitizeWebhookAmountNgn(true)).toEqual({ ok: false, reason: "non_numeric", raw: true });
+  });
+});
+
