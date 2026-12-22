@@ -47,6 +47,9 @@
 <pre><code class="bash"><span class="hl-0">git</span><span class="hl-1"> </span><span class="hl-2">clone</span><span class="hl-1"> &lt;</span><span class="hl-2">rep</span><span class="hl-1">o&gt;</span><br/><span class="hl-0">cd</span><span class="hl-1"> </span><span class="hl-2">wraith</span><br/><span class="hl-0">npm</span><span class="hl-1"> </span><span class="hl-2">install</span><br/><span class="hl-0">npx</span><span class="hl-1"> </span><span class="hl-2">prisma</span><span class="hl-1"> </span><span class="hl-2">generate</span>
 </code><button type="button">Copy</button></pre>
 
+<blockquote>
+<p><code>npm run build</code>, <code>npm run typecheck</code>, and <code>npm test</code> automatically run <code>prisma generate</code> when the generated client is missing or out of sync with <code>prisma/schema.prisma</code>. If you run <code>npx tsc --noEmit</code> directly after a schema change, run <code>npx prisma generate</code> first (or <code>npm run db:check</code> to verify the client is up to date).</p>
+</blockquote>
 <h3 id="2-configure" class="tsd-anchor-link">2. Configure<a href="#2-configure" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <pre><code class="bash"><span class="hl-0">cp</span><span class="hl-1"> </span><span class="hl-2">.env.example</span><span class="hl-1"> </span><span class="hl-2">.env</span>
 </code><button type="button">Copy</button></pre>
@@ -714,10 +717,9 @@ net-negative over the indexed window can read negative.</p>
 <pre><code class="json"><span class="hl-1">{</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;address&quot;</span><span class="hl-1">: </span><span class="hl-2">&quot;&lt;G-address&gt;&quot;</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;network&quot;</span><span class="hl-1">: </span><span class="hl-2">&quot;mainnet&quot;</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;balances&quot;</span><span class="hl-1">: [</span><br/><span class="hl-1">    { </span><span class="hl-4">&quot;contractId&quot;</span><span class="hl-1">: </span><span class="hl-2">&quot;&lt;C-address&gt;&quot;</span><span class="hl-1">, </span><span class="hl-4">&quot;balance&quot;</span><span class="hl-1">: </span><span class="hl-2">&quot;50000000000&quot;</span><span class="hl-1">, </span><span class="hl-4">&quot;displayBalance&quot;</span><span class="hl-1">: </span><span class="hl-2">&quot;5000.0000000&quot;</span><span class="hl-1"> }</span><br/><span class="hl-1">  ],</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;derivedFromLedger&quot;</span><span class="hl-1">: </span><span class="hl-3">true</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;note&quot;</span><span class="hl-1">: </span><span class="hl-2">&quot;Derived by summing indexed transfers, not read from chain. Excludes any history before the indexer&#39;s start ledger.&quot;</span><br/><span class="hl-1">}</span>
 </code><button type="button">Copy</button></pre>
 
-<p>Under JSON:API this route is transformed as a single <code>account-summary</code>
-resource with an empty <code>id</code>, because the transform keys on <code>/accounts/</code> and the
-balance body has no top-level <code>id</code> or <code>contractId</code>. That mismatch is tracked in
-issue #397; this documents what the code does today.</p>
+<p>Under JSON:API this route is a collection of <code>account-balance</code> resources, one
+per token with the <code>contractId</code> as the resource <code>id</code>; <code>address</code>, <code>network</code>,
+<code>derivedFromLedger</code>, and <code>note</code> move to <code>meta</code>.</p>
 <hr>
 <h3 id="_-8" class="tsd-anchor-link"><code>GET /accounts/:address/transfers</code><a href="#_-8" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <p>All token transfers sent or received by an address. Accepts exactly the same
@@ -1195,7 +1197,12 @@ single-network deployment, generate it with <code>OHLC_REFRESH_INTERVAL_MS=60000
 <tr>
 <td><code>HORIZON_URL</code></td>
 <td>—</td>
-<td>Optional Horizon endpoint used as a fallback source when RPC is unhealthy.</td>
+<td>Optional Horizon endpoint for the fallback source (see <code>HORIZON_EVENTS_FALLBACK</code>).</td>
+</tr>
+<tr>
+<td><code>HORIZON_EVENTS_FALLBACK</code></td>
+<td><code>false</code></td>
+<td>Set to <code>true</code> to opt into the Horizon events fallback when RPC is unhealthy. A Horizon URL alone (e.g. <code>HORIZON_URL_MAINNET</code> for price lookup) does not enable it.</td>
 </tr>
 <tr>
 <td><code>HORIZON_EVENTS_PATH</code></td>
@@ -1274,7 +1281,7 @@ single-network deployment, generate it with <code>OHLC_REFRESH_INTERVAL_MS=60000
 <li>If <code>startAllIndexers</code> encounters an unconfigured RPC for an enabled network (e.g. mainnet missing <code>SOROBAN_RPC_URL_MAINNET</code>), that network loop is marked not started, <code>/status</code> reports <code>running: false</code> with the exact error, and read endpoints for that network serve existing indexed data with explicit staleness markers (<code>stale: true</code>, <code>indexer_running: false</code>, <code>X-Data-Stale: true</code>).</li>
 </ol>
 <h3 id="indexer-source-fallback" class="tsd-anchor-link">Indexer Source Fallback<a href="#indexer-source-fallback" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h3>
-<p>If <code>HORIZON_URL</code> is set, the indexer checks the RPC source first and switches to Horizon when the RPC health check fails. It switches back automatically once RPC becomes healthy again.</p>
+<p>With <code>HORIZON_EVENTS_FALLBACK=true</code> and a Horizon URL configured (<code>HORIZON_URL_&lt;NETWORK&gt;</code> or <code>HORIZON_URL</code>), the indexer checks the RPC source first and switches to Horizon when the RPC health check fails. It switches back automatically once RPC becomes healthy again. A Horizon URL on its own does not enable the fallback: <code>HORIZON_URL_MAINNET</code> is also the price-lookup endpoint, so setting it for prices must not silently add a second indexing source.</p>
 <h3 id="liquidity-pools" class="tsd-anchor-link">Liquidity pools<a href="#liquidity-pools" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <p>To index a liquidity pool, list its contract ID in <code>LP_POOL_CONTRACT_IDS</code> (or <code>LP_POOL_CONTRACT_IDS_TESTNET</code> / <code>LP_POOL_CONTRACT_IDS_MAINNET</code> for per-network configuration — the per-network variable wins when non-empty and an empty per-network variable falls through to <code>LP_POOL_CONTRACT_IDS</code>). Putting a pool in <code>LP_POOL_CONTRACT_IDS</code> both adds it to the RPC watch list so its events are fetched and marks it as a known pool from startup, which is required for pools that only emit bare SEP-41 <code>mint</code>/<code>burn</code> share events. Contracts that emit explicit <code>deposit</code>/<code>withdraw</code> events also register themselves in the durable <code>KnownLpPool</code> table when observed (still requiring them to be in the RPC watch list), so pool recognition survives <code>RETENTION_DAYS</code> pruning and restarts. A pool's own share <code>mint</code> and <code>burn</code> events are also stored as ordinary token transfers (<code>TokenTransfer</code>).</p>
 <p><strong>Cost on mainnet.</strong> There is no cap on how many pools are listed or on how fast one emits: every event from a listed pool is fetched and written as a row. A single busy mainnet contract can fill the database, so add mainnet pools one at a time and watch the database after each. A value that is not a valid contract address is ignored with a warning in the log.</p>
@@ -1356,7 +1363,7 @@ single-network deployment, generate it with <code>OHLC_REFRESH_INTERVAL_MS=60000
 <ul>
 <li><strong>Collection endpoints</strong> return an array in the <code>data</code> member with pagination metadata in <code>meta</code></li>
 <li><strong>Single resource endpoints</strong> return a single resource object in <code>data</code></li>
-<li><strong>Error responses</strong> return an array in the <code>errors</code> member with <code>title</code> and <code>detail</code> fields</li>
+<li><strong>Error responses</strong> return an array in the <code>errors</code> member with <code>status</code>, <code>title</code>, and <code>detail</code> fields, plus the plain body's machine-readable <code>code</code> (for example <code>rate_out_of_date</code>) when it carries one</li>
 <li><strong>Dates</strong> are serialized as ISO 8601 strings</li>
 <li><strong>BigInt values</strong> are converted to strings</li>
 </ul>
@@ -1403,7 +1410,7 @@ single-network deployment, generate it with <code>OHLC_REFRESH_INTERVAL_MS=60000
 </tr>
 <tr>
 <td><code>GET /accounts/:address/balance</code></td>
-<td><code>account-summary</code></td>
+<td><code>account-balance</code></td>
 </tr>
 <tr>
 <td><code>GET /accounts/:address/transfers</code></td>
@@ -1435,13 +1442,14 @@ single-network deployment, generate it with <code>OHLC_REFRESH_INTERVAL_MS=60000
 </tr>
 </tbody>
 </table>
-<p><code>GET /accounts/:address/balance</code> is transformed as a single <code>account-summary</code>
-resource, even though its body is a balance list rather than a summary. That is
-what <code>determineResourceType</code> in <code>src/middleware/jsonapi.ts</code> does today: it
-matches any path containing <code>/accounts/</code> as <code>account-summary</code>, and the balance
-body has no top-level <code>id</code> or <code>contractId</code>, so the JSON:API resource <code>id</code> is an
-empty string. Open issue #397 tracks the mismatch; this section documents the
-current behaviour rather than changing it.</p>
+<p>The resource type comes from the route first and the body shape second, so
+routes whose plain bodies share a shape still label their resources correctly:
+<code>GET /accounts/:address/summary</code> answers an <code>assets</code> list like
+<code>GET /assets/popular</code>, but its resources are <code>account-summary</code> (with <code>address</code>
+in <code>meta</code>), not <code>popular-asset</code>. Likewise <code>GET /accounts/:address/balance</code> is
+a collection of <code>account-balance</code> resources, one per token with the
+<code>contractId</code> as the resource <code>id</code>, and <code>address</code>, <code>network</code>,
+<code>derivedFromLedger</code>, and <code>note</code> in <code>meta</code>.</p>
 <p><code>GET /metrics</code> is not a JSON:API resource — it serves Prometheus text format.</p>
 <p>The routes below are live but have no dedicated JSON:API resource type (the
 transform falls back to <code>generic</code> for bodies that are JSON, and the download
