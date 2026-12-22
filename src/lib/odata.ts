@@ -1,3 +1,12 @@
+import { HttpError } from "../utils/errors";
+
+export class ODataError extends HttpError {
+  constructor(message: string) {
+    super(400, message);
+    this.name = "ODataError";
+  }
+}
+
 export type ODataFieldType = "string" | "number" | "date";
 
 type FieldDefinition = {
@@ -9,6 +18,9 @@ type ComparisonOperator = "eq" | "gt" | "lt";
 type ParsedClause =
   | { kind: "comparison"; field: string; operator: ComparisonOperator; value: unknown }
   | { kind: "contains"; field: string; value: string };
+
+export const MAX_FILTER_LENGTH = 2048;
+export const MAX_FILTER_CLAUSES = 32;
 
 function splitAndClauses(filter: string): string[] {
   const clauses: string[] = [];
@@ -39,7 +51,7 @@ function splitAndClauses(filter: string): string[] {
         ? filter.slice(index).match(/^(and|or)\b/i)
         : null;
       if (operator?.[1].toLowerCase() === "or") {
-        throw new Error("$filter only supports AND combinations.");
+        throw new ODataError("$filter only supports AND combinations.");
       }
       if (
         operator && depth === 0
@@ -56,13 +68,23 @@ function splitAndClauses(filter: string): string[] {
     current += char;
   }
 
+  if (inString) {
+    throw new ODataError("Unbalanced single quote in $filter expression.");
+  }
+  if (depth !== 0) {
+    throw new ODataError("Unbalanced parentheses in $filter expression.");
+  }
+
   if (current.trim()) clauses.push(current.trim());
+  if (clauses.length > MAX_FILTER_CLAUSES) {
+    throw new ODataError(`$filter expression exceeds maximum of ${MAX_FILTER_CLAUSES} clauses.`);
+  }
   return clauses;
 }
 
 function parseStringLiteral(raw: string): string {
   if (!raw.startsWith("'") || !raw.endsWith("'")) {
-    throw new Error("String values must be wrapped in single quotes.");
+    throw new ODataError("String values must be wrapped in single quotes.");
   }
 
   return raw.slice(1, -1).replace(/''/g, "'");
@@ -80,7 +102,11 @@ function parseClause(rawClause: string): ParsedClause {
 
   const comparisonMatch = rawClause.match(/^([A-Za-z_][A-Za-z0-9_\.]*)\s+(eq|gt|lt)\s+(.+)$/i);
   if (!comparisonMatch) {
-    throw new Error(`Unsupported $filter clause: ${rawClause}`);
+    const opMatch = rawClause.match(/^([A-Za-z_][A-Za-z0-9_\.]*)\s+([A-Za-z_]+)\s+(.+)$/i);
+    if (opMatch) {
+      throw new ODataError(`Unsupported $filter operator: ${opMatch[2]}`);
+    }
+    throw new ODataError(`Unsupported $filter clause: ${rawClause}`);
   }
 
   const [, field, operator, rawValue] = comparisonMatch;
@@ -94,7 +120,7 @@ function parseClause(rawClause: string): ParsedClause {
 
 function parseComparisonValue(field: string, rawValue: unknown, definition: FieldDefinition): unknown {
   if (definition.type === "string") {
-    if (typeof rawValue !== "string") throw new Error(`Invalid value for ${field}.`);
+    if (typeof rawValue !== "string") throw new ODataError(`Invalid value for ${field}.`);
     return parseStringLiteral(rawValue.trim());
   }
 
@@ -105,7 +131,7 @@ function parseComparisonValue(field: string, rawValue: unknown, definition: Fiel
       const unquoted = parseStringLiteral(normalized);
       if (/^-?\d+$/.test(unquoted)) return Number(unquoted);
     }
-    throw new Error(`Invalid numeric value for ${field}.`);
+    throw new ODataError(`Invalid numeric value for ${field}.`);
   }
 
   const normalized = String(rawValue).trim();
@@ -114,7 +140,7 @@ function parseComparisonValue(field: string, rawValue: unknown, definition: Fiel
     : normalized;
   const date = new Date(candidate);
   if (Number.isNaN(date.getTime())) {
-    throw new Error(`Invalid date value for ${field}.`);
+    throw new ODataError(`Invalid date value for ${field}.`);
   }
   return date;
 }
@@ -126,19 +152,24 @@ export function parseODataFilter(
   const normalized = filter?.trim();
   if (!normalized) return undefined;
 
+  if (normalized.length > MAX_FILTER_LENGTH) {
+    throw new ODataError(`$filter expression exceeds maximum length of ${MAX_FILTER_LENGTH} characters.`);
+  }
+
   const clauses = splitAndClauses(normalized);
   if (clauses.length === 0) return undefined;
 
   const filters = clauses.map((clause) => {
     const parsed = parseClause(clause);
-    const definition = fields[parsed.field];
+    const hasField = Object.prototype.hasOwnProperty.call(fields, parsed.field);
+    const definition = hasField ? fields[parsed.field] : undefined;
     if (!definition) {
-      throw new Error(`Unsupported $filter field: ${parsed.field}`);
+      throw new ODataError(`Unsupported $filter field: ${parsed.field}`);
     }
 
     if (parsed.kind === "contains") {
       if (definition.type !== "string") {
-        throw new Error(`contains() is only supported for string fields: ${parsed.field}`);
+        throw new ODataError(`contains() is only supported for string fields: ${parsed.field}`);
       }
 
       return {
@@ -169,6 +200,10 @@ export function parseODataSelect(select: string | undefined, allowedFields: stri
   const normalized = select?.trim();
   if (!normalized) return undefined;
 
+  if (normalized.length > MAX_FILTER_LENGTH) {
+    throw new ODataError(`$select expression exceeds maximum length of ${MAX_FILTER_LENGTH} characters.`);
+  }
+
   const requested = normalized
     .split(",")
     .map((field) => field.trim())
@@ -180,10 +215,10 @@ export function parseODataSelect(select: string | undefined, allowedFields: stri
   const result: string[] = [];
   for (const field of requested) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(field)) {
-      throw new Error(`Unsupported $select field: ${field}`);
+      throw new ODataError(`Unsupported $select field: ${field}`);
     }
     if (!allowed.has(field)) {
-      throw new Error(`Unsupported $select field: ${field}`);
+      throw new ODataError(`Unsupported $select field: ${field}`);
     }
     if (!result.includes(field)) result.push(field);
   }
