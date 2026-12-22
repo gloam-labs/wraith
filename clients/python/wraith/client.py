@@ -49,16 +49,47 @@ class WraithClient:
     # ── Internal helpers ────────────────────────────────────────────────────
     @staticmethod
     def _raise_for_error(resp: requests.Response) -> None:
-        if resp.ok:
+        if 200 <= resp.status_code < 300:
             return
-        message = None
+
+        code: Optional[str] = None
+        message: Optional[str] = None
+        retry_after: Optional[int] = None
+
+        ra_header = resp.headers.get("Retry-After")
+        if ra_header:
+            try:
+                retry_after = int(ra_header.strip())
+            except ValueError:
+                try:
+                    import datetime
+                    from email.utils import parsedate_to_datetime
+
+                    dt = parsedate_to_datetime(ra_header.strip())
+                    now = datetime.datetime.now(datetime.timezone.utc)
+                    diff = int((dt - now).total_seconds())
+                    retry_after = max(0, diff)
+                except Exception:
+                    retry_after = None
+
         try:
             body = resp.json()
             if isinstance(body, dict):
                 message = body.get("error") or body.get("message")
+                raw_code = body.get("code")
+                if raw_code is not None:
+                    code = str(raw_code)
+            else:
+                message = resp.text or None
         except ValueError:
             message = resp.text or None
-        raise WraithAPIError(resp.status_code, message)
+
+        raise WraithAPIError(
+            resp.status_code,
+            message,
+            code=code,
+            retry_after=retry_after,
+        )
 
     def _get(self, path: str, params: Optional[Dict[str, Any]] = None) -> Any:
         clean = {k: v for k, v in (params or {}).items() if v is not None}
