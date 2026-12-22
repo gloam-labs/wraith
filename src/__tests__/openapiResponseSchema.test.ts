@@ -21,6 +21,24 @@ describe("OpenAPI response schema validation (#300)", () => {
       ).toEqual([]);
     });
 
+    it("accepts valid GET /ngn/availability (200, 400, and 503)", () => {
+      expect(
+        validateOpenApiResponse("GET", "/ngn/availability", 200, { available: true }),
+      ).toEqual([]);
+      expect(
+        validateOpenApiResponse("GET", "/ngn/availability", 503, {
+          error: "Naira rails are not configured on this deployment",
+          code: "not_configured",
+        }),
+      ).toEqual([]);
+      expect(
+        validateOpenApiResponse("GET", "/ngn/availability", 400, {
+          error: "Buying with naira is only available on mainnet.",
+          code: "mainnet_only",
+        }),
+      ).toEqual([]);
+    });
+
     it("accepts valid GET /offramp/rate (200 and 400)", () => {
       expect(
         validateOpenApiResponse("GET", "/offramp/rate?coin=xlm", 200, {
