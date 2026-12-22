@@ -8,7 +8,7 @@ This recipe demonstrates how to build a React dashboard connecting the Wraith AP
 
 While Wraith natively indexes Soroban contract events, it exposes a robust REST API perfect for building user-facing dashboards. In this example, we connect two powerful endpoints:
 
-1. `GET /summary/:address` to calculate the current token balances (net flow) along with total tokens received and sent.
+1. `GET /summary/:address` to calculate the net token flow (total received minus sent) across indexed history.
 2. `GET /transfers/address/:address` to get a chronological history of all incoming and outgoing token transfers.
 
 ## Runnable Example
@@ -46,7 +46,9 @@ const transfersData = await transfersRes.json();
 
 ### Data Structures
 
-- **Summary endpoint** returns an array of `tokens`, giving us the `displayNetFlow` (current balance) and `contractId`.
+- **Summary endpoint** returns an array of `tokens`, providing the `displayNetFlow` (net flow across indexed history, not an on-chain balance read) and `contractId`.
 - **Transfers endpoint** returns `transfers` containing individual ledger events, marked with a `direction` of `incoming` or `outgoing`.
+
+> **Note on Balances:** `displayNetFlow` represents the sum of transfers indexed by Wraith for that address. It does not read directly from on-chain ledger balances and excludes transactions that occurred prior to the indexer's start ledger. See `src/api/accounts.ts` for architectural details.
 
 By simply formatting this data into a grid of holdings and a table of transfers, you get a fully functional portfolio tracker without needing complex indexer logic on the frontend.
