@@ -106,9 +106,101 @@ describe("detectSac", () => {
     await expect(detectSac("CWASMTOKEN", fetcher)).resolves.toBe(false);
   });
 
-  it("treats an unresolvable instance as not a SAC", async () => {
-    const fetcher: InstanceFetcher = async () => null;
+  it("treats an unresolvable instance as not a SAC and asks again on the second call", async () => {
+    const fetcher = jest.fn(async () => null);
     await expect(detectSac("CUNKNOWN", fetcher)).resolves.toBe(false);
+    await expect(detectSac("CUNKNOWN", fetcher)).resolves.toBe(false);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("treats an explicit no-instance as clean 'no' and caches it", async () => {
+    const fetcher = jest.fn(async () => ({ status: "no-instance" as const }));
+    await expect(detectSac("CNOINSTANCE", fetcher)).resolves.toBe(false);
+    await expect(detectSac("CNOINSTANCE", fetcher)).resolves.toBe(false);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries after a failure and caches once success is achieved", async () => {
+    let call = 0;
+    const fetcher = jest.fn(async () => {
+      call++;
+      if (call === 1) {
+        return { status: "failed" as const, error: new Error("RPC timeout") };
+      }
+      return sacInstanceVal();
+    });
+
+    // Call 1: fails, returns false, not cached
+    await expect(detectSac("CRECOVER", fetcher)).resolves.toBe(false);
+    // Call 2: succeeds, returns true, cached
+    await expect(detectSac("CRECOVER", fetcher)).resolves.toBe(true);
+    // Call 3: cached, fetcher not called
+    await expect(detectSac("CRECOVER", fetcher)).resolves.toBe(true);
+
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries when the fetcher throws an exception", async () => {
+    let call = 0;
+    const fetcher = jest.fn(async () => {
+      call++;
+      if (call === 1) throw new Error("ECONNRESET");
+      return wasmInstanceVal();
+    });
+
+    await expect(detectSac("CTHROW", fetcher)).resolves.toBe(false);
+    await expect(detectSac("CTHROW", fetcher)).resolves.toBe(false);
+    await expect(detectSac("CTHROW", fetcher)).resolves.toBe(false);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not query on every call when a contract keeps failing repeatedly", async () => {
+    const fetcher = jest.fn(async () => null);
+
+    // Call 1: attempt 1 failure (0 delay, immediate retry allowed)
+    await expect(detectSac("CFAILING", fetcher)).resolves.toBe(false);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    // Call 2: attempt 2 failure (cooldown set to 1000ms)
+    await expect(detectSac("CFAILING", fetcher)).resolves.toBe(false);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+
+    // Call 3: immediate next call within cooldown period -> skipped!
+    await expect(detectSac("CFAILING", fetcher)).resolves.toBe(false);
+    expect(fetcher).toHaveBeenCalledTimes(2); // still 2
+  });
+
+  it("resumes queries after backoff cooldown elapses", async () => {
+    jest.useFakeTimers();
+    try {
+      const fetcher = jest.fn(async () => null);
+
+      await expect(detectSac("CCOOLDOWN", fetcher)).resolves.toBe(false); // attempt 1
+      await expect(detectSac("CCOOLDOWN", fetcher)).resolves.toBe(false); // attempt 2 (1s cooldown)
+      expect(fetcher).toHaveBeenCalledTimes(2);
+
+      // Within 1s: suppressed
+      jest.advanceTimersByTime(500);
+      await expect(detectSac("CCOOLDOWN", fetcher)).resolves.toBe(false);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+
+      // After 1s: retried (attempt 3, 2s cooldown)
+      jest.advanceTimersByTime(600);
+      await expect(detectSac("CCOOLDOWN", fetcher)).resolves.toBe(false);
+      expect(fetcher).toHaveBeenCalledTimes(3);
+
+      // Within next 2s: suppressed
+      jest.advanceTimersByTime(1000);
+      await expect(detectSac("CCOOLDOWN", fetcher)).resolves.toBe(false);
+      expect(fetcher).toHaveBeenCalledTimes(3);
+
+      // After 2s: retried
+      jest.advanceTimersByTime(1100);
+      await expect(detectSac("CCOOLDOWN", fetcher)).resolves.toBe(false);
+      expect(fetcher).toHaveBeenCalledTimes(4);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("caches results so each contract is fetched at most once", async () => {
