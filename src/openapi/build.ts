@@ -234,6 +234,16 @@ registry.registerPath({
   responses: {
     200: {
       description: "CSV export",
+      headers: {
+        "X-Truncated": {
+          description: "Set to 'true' if the result was cut off at the row limit",
+          schema: { type: "string" },
+        },
+        "X-Row-Limit": {
+          description: "The maximum number of rows returned by this export (10000)",
+          schema: { type: "string" },
+        },
+      },
       content: {
         "text/csv": {
           schema: { type: "string", format: "binary" },
