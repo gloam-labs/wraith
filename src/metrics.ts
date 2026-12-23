@@ -1049,6 +1049,54 @@ export function recordCacheRequest(route: string, result: CacheResult): void {
   cacheRequestsTotal.inc({ route, result });
 }
 
+// ─── OHLC candle refresh metrics (#440) ──────────────────────────────────────
+
+/** The three OHLC bucket sizes, as a finite label set. */
+export const OHLC_BUCKETS = ["1m", "1h", "1d"] as const;
+export type OhlcBucket = (typeof OHLC_BUCKETS)[number];
+
+/** The two possible outcomes of a candle refresh, as a finite label set. */
+export const OHLC_OUTCOMES = ["ok", "failed"] as const;
+export type OhlcOutcome = (typeof OHLC_OUTCOMES)[number];
+
+/**
+ * Candle refresh attempts, by bucket and outcome.
+ *
+ * Labels are bounded — `bucket` from {@link OHLC_BUCKETS}, `outcome` from
+ * {@link OHLC_OUTCOMES} — so a broken refresh for one bucket is visible
+ * independently of the others. Never an error message or a query in a label.
+ */
+export const ohlcRefreshTotal = new Counter({
+  name: "ohlc_refresh_total",
+  help: "OHLC candle refresh attempts, by bucket and outcome (ok or failed)",
+  labelNames: ["bucket", "outcome"] as const,
+  registers: [registry],
+});
+
+/**
+ * Unix timestamp (seconds) of the last successful refresh, per bucket.
+ *
+ * A gauge rather than a counter: the value is a point in time, and alerting
+ * on `time() - ohlc_last_success_timestamp_seconds > threshold` is how an
+ * operator detects a bucket that has been failing for a while. Starts at 0
+ * (never refreshed) so the absence of a successful refresh is distinguishable
+ * from a stale but previously successful one.
+ */
+export const ohlcLastSuccessTimestampSeconds = new Gauge({
+  name: "ohlc_last_success_timestamp_seconds",
+  help: "Unix timestamp (seconds) of the last successful OHLC refresh, per bucket",
+  labelNames: ["bucket"] as const,
+  registers: [registry],
+});
+
+/** Record one OHLC refresh attempt for a bucket. */
+export function recordOhlcRefresh(bucket: OhlcBucket, outcome: OhlcOutcome): void {
+  ohlcRefreshTotal.inc({ bucket, outcome });
+  if (outcome === "ok") {
+    ohlcLastSuccessTimestampSeconds.set({ bucket }, Date.now() / 1000);
+  }
+}
+
 /** Serialize the registry in Prometheus text exposition format. */
 export function renderMetrics(): Promise<string> {
   return registry.metrics();
