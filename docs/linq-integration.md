@@ -80,7 +80,7 @@ Metrics, money failures and the status sent to clients are read through [`classi
 3. **Ending check** (`ENDING_WORDS`): otherwise, map recognized words to canonical `ProviderEnding` values (`completed`, `settled`, `disbursed`, `failed`, `rejected`, `timeout`, `expired`, `cancelled`, `refunded`, `reversed`). If at least one matches, return `{ kind: "ended", endings }`.
 4. **Fallback**: anything else is `{ kind: "unknown" }` and is passed through untouched without being counted.
 
-One exception: the periodic sweep decides whether an order is finished with its own [`isTerminalOrderStatus`](../src/jobs/orderReconciliation.ts), which has separate word lists.
+The periodic sweep and the stuck-orders gauge ask [`isTerminalOrderStatus`](../src/linq/providerStatus.ts), which is built on the same reading: `moving` is not finished and `ended` is. It adds one thing: an `unknown` status that plainly says the order went through (`complete`, `success`, `successful`, `successfully`) also counts as finished, so the sweep does not ask about it again.
 
 A helper [`isRefundOrReversalInProgress`](../src/linq/providerStatus.ts) detects `moving` statuses that also contain a `refunded` or `reversed` word (e.g. `refund_pending`, `reversal_pending`).
 

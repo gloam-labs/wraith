@@ -68,10 +68,8 @@ jest.mock("../linq/client", () => ({ getOfframpStatus: jest.fn() }));
 import { getBillStatus } from "../linq/bills";
 import { getOfframpStatus } from "../linq/client";
 import { getOnrampStatus } from "../linq/onramp";
-import {
-  isTerminalOrderStatus,
-  runOrderReconciliationJob,
-} from "../jobs/orderReconciliation";
+import { isTerminalOrderStatus } from "../linq/providerStatus";
+import { runOrderReconciliationJob } from "../jobs/orderReconciliation";
 
 const mockOnramp = getOnrampStatus as jest.Mock;
 const mockBill = getBillStatus as jest.Mock;
@@ -275,6 +273,44 @@ describe("order reconciliation sweep", () => {
     expect(mockBill).toHaveBeenCalledWith(row.customerRef, row.orderId);
     expect(mockOnramp).not.toHaveBeenCalled();
     expect(row).toMatchObject({ status: "completed", settledNGN: "16500" });
+  });
+
+  it("keeps asking about an order whose cancellation was only requested", async () => {
+    // "cancel_requested" used to count as finished, so the order was never
+    // looked at again and its real ending was never written down.
+    const row = seedNgn({ status: "cancel_requested" });
+    mockOnramp.mockResolvedValueOnce({ status: "cancel_requested", amount: 25, amountNgn: 41250 });
+
+    const first = await run();
+
+    expect(first).toMatchObject({ scanned: 1, checked: 1, pending: 1, resolved: 0 });
+    expect(row).toMatchObject({ status: "cancel_requested", reconciliationAttempts: 1 });
+
+    mockOnramp.mockResolvedValueOnce({ status: "cancelled", amount: 25, amountNgn: 41250 });
+
+    const second = await run();
+
+    expect(second).toMatchObject({ checked: 1, resolved: 1 });
+    expect(row).toMatchObject({ status: "cancelled", reconciliationAttempts: 0, needsHuman: false });
+
+    const third = await run();
+
+    expect(third).toMatchObject({ scanned: 0, checked: 0 });
+    expect(mockOnramp).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not ask again about an offramp order that is really finished", async () => {
+    // One of each kind: an exact ending, a compound one, one in capitals, and
+    // the plain success words that the shared reader calls unknown.
+    for (const status of ["settled", "failed: beneficiary account rejected", "REFUNDED", "Successful", "payment_complete"]) {
+      seedOfframp({ status });
+    }
+
+    const result = await run();
+
+    expect(result).toMatchObject({ scanned: 0, checked: 0 });
+    expect(mockOfframp).not.toHaveBeenCalled();
+    expect(tables.offrampOrder.every((row) => row.needsHuman === false)).toBe(true);
   });
 
   it("recognises the provider's terminal vocabulary", () => {
