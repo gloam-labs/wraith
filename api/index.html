@@ -1242,7 +1242,12 @@ single-network deployment, generate it with <code>OHLC_REFRESH_INTERVAL_MS=60000
 <tr>
 <td><code>RETENTION_DAYS</code></td>
 <td><code>30</code></td>
-<td>Delete transfers older than N days (keeps DB within free-tier limits)</td>
+<td>Delete indexed rows older than N days (keeps DB within free-tier limits). A value that is not a positive whole number falls back to <code>30</code> with a warning.</td>
+</tr>
+<tr>
+<td><code>PRUNE_INTERVAL_MS</code></td>
+<td><code>3600000</code></td>
+<td>How often the retention prune job runs. It prunes every enabled network whether or not its indexer loop started, including under <code>SKIP_INDEXER=true</code>, in batches of 5,000 rows. A bad value falls back to the default; it cannot switch pruning off.</td>
 </tr>
 <tr>
 <td><code>BACKFILL_BATCH_SIZE</code></td>
@@ -1281,7 +1286,7 @@ single-network deployment, generate it with <code>OHLC_REFRESH_INTERVAL_MS=60000
 <li>If <code>startAllIndexers</code> encounters an unconfigured RPC for an enabled network (e.g. mainnet missing <code>SOROBAN_RPC_URL_MAINNET</code>), that network loop is marked not started, <code>/status</code> reports <code>running: false</code> with the exact error, and read endpoints for that network serve existing indexed data with explicit staleness markers (<code>stale: true</code>, <code>indexer_running: false</code>, <code>X-Data-Stale: true</code>).</li>
 </ol>
 <h3 id="indexer-source-fallback" class="tsd-anchor-link">Indexer Source Fallback<a href="#indexer-source-fallback" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h3>
-<p>With <code>HORIZON_EVENTS_FALLBACK=true</code> and a Horizon URL configured (<code>HORIZON_URL_&lt;NETWORK&gt;</code> or <code>HORIZON_URL</code>), the indexer checks the RPC source first and switches to Horizon when the RPC health check fails. It switches back automatically once RPC becomes healthy again. A Horizon URL on its own does not enable the fallback: <code>HORIZON_URL_MAINNET</code> is also the price-lookup endpoint, so setting it for prices must not silently add a second indexing source.</p>
+<p>With <code>HORIZON_EVENTS_FALLBACK=true</code> and a Horizon URL configured (<code>HORIZON_URL_&lt;NETWORK&gt;</code> or <code>HORIZON_URL</code>), the indexer reads from RPC and switches to Horizon after three failed calls of the same kind in a row. After a cool-down of 60 seconds it tries RPC again and goes back when it answers. The gauge <code>indexer_active_source{network, source}</code> shows which one is in use. A Horizon URL on its own does not enable the fallback: <code>HORIZON_URL_MAINNET</code> is also the price-lookup endpoint, so setting it for prices must not silently add a second indexing source.</p>
 <h3 id="liquidity-pools" class="tsd-anchor-link">Liquidity pools<a href="#liquidity-pools" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <p>To index a liquidity pool, list its contract ID in <code>LP_POOL_CONTRACT_IDS</code> (or <code>LP_POOL_CONTRACT_IDS_TESTNET</code> / <code>LP_POOL_CONTRACT_IDS_MAINNET</code> for per-network configuration — the per-network variable wins when non-empty and an empty per-network variable falls through to <code>LP_POOL_CONTRACT_IDS</code>). Putting a pool in <code>LP_POOL_CONTRACT_IDS</code> both adds it to the RPC watch list so its events are fetched and marks it as a known pool from startup, which is required for pools that only emit bare SEP-41 <code>mint</code>/<code>burn</code> share events. Contracts that emit explicit <code>deposit</code>/<code>withdraw</code> events also register themselves in the durable <code>KnownLpPool</code> table when observed (still requiring them to be in the RPC watch list), so pool recognition survives <code>RETENTION_DAYS</code> pruning and restarts. A pool's own share <code>mint</code> and <code>burn</code> events are also stored as ordinary token transfers (<code>TokenTransfer</code>).</p>
 <p><strong>Cost on mainnet.</strong> There is no cap on how many pools are listed or on how fast one emits: every event from a listed pool is fetched and written as a row. A single busy mainnet contract can fill the database, so add mainnet pools one at a time and watch the database after each. A value that is not a valid contract address is ignored with a warning in the log.</p>
