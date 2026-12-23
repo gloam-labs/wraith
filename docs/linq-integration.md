@@ -56,8 +56,8 @@ Every failure is normalized to [`LinqError`](../src/linq/http.ts) (`status`, opt
 | --- | --- | --- | --- |
 | Missing `LINQ_API_KEY` | `500`, `"LINQ_API_KEY is not configured"` | Not reached: the routers answer `503` first | `unavailable` (`error`) |
 | Local `AbortController` timeout | `504`, `code: "provider_timeout"`, `transport: "timeout"` | **No** in `submitCustomerKyc`; **Yes** (once, if budget remains) in `retryOnProviderFailure` | `unavailable` (`timeout`) |
-| Network / DNS / connection error | `502`, `"Could not reach Linq"`, `transport: "unreachable"` | **Yes** in `retryOnProviderFailure` and `submitCustomerKyc` | `unavailable` (`error`) |
-| `2xx` with invalid JSON | `502`, `"Linq returned a response we could not read"` | **Yes** in `retryOnProviderFailure` and in `submitCustomerKyc` | `unavailable` (`error`) |
+| Network / DNS / connection error | `502`, `"Could not reach the provider"`, `transport: "unreachable"` | **Yes** in `retryOnProviderFailure` and `submitCustomerKyc` | `unavailable` (`error`) |
+| `2xx` with invalid JSON | `502`, `"The provider returned a response we could not read"` | **Yes** in `retryOnProviderFailure` and in `submitCustomerKyc` | `unavailable` (`error`) |
 | `429` Rate Limited | `429`, parses `Retry-After` (seconds or HTTP date) | Only if `rateLimitRetries > 0` and `Date.now() + wait < deadline`. Absorbed retries increment `provider_rate_limit_total{disposition="absorbed"}`; surfaced ones increment `disposition="surfaced"`. | `unavailable` (`rate_limited`) when surfaced |
 | `401` / `403` Auth failure | `401` / `403`, parsed `code` & `message` | No (terminal) | `unavailable` (`error`) — shared API key outage |
 | Other `4xx` (e.g. `400`, `404`, `409`) | `4xx`, `code` from `code`/`errorCode`/`error_code`, `message` from `message`/`error`/`msg`/`detail`/`reason` (or `unexplainedFailure`) | No (terminal) — except `provisionCustomer` adopts `existingCustomerRef` | `healthy` (caller validation error, not provider outage) |
