@@ -23,6 +23,7 @@ import { reconcileNgnOrder } from "../linq/ngnOrders";
 import { reconcileOfframpOrder } from "../linq/offrampOrders";
 import { getOnrampStatus } from "../linq/onramp";
 import { isTerminalOrderStatus, TERMINAL_STATUS_VALUES } from "../linq/providerStatus";
+import { readJobIntervalMs } from "../utils/env";
 
 const DEFAULT_AGE_MS = 5 * 60 * 1000;
 const DEFAULT_PAGE_SIZE = 25;
@@ -287,14 +288,13 @@ export async function runOrderReconciliationJob(
   return result;
 }
 
+/**
+ * Start the sweep: one run now, then on its own timer. Returns `null` when it
+ * is switched off with `ORDER_RECONCILIATION_INTERVAL_MS=0`.
+ */
 export function startOrderReconciliationJob(): NodeJS.Timeout | null {
-  const intervalMs = parseInt(
-    process.env.ORDER_RECONCILIATION_INTERVAL_MS ?? `${DEFAULT_INTERVAL_MS}`,
-    10,
-  );
-  if (Number.isNaN(intervalMs) || intervalMs <= 0) {
-    return null;
-  }
+  const intervalMs = readJobIntervalMs("ORDER_RECONCILIATION_INTERVAL_MS", DEFAULT_INTERVAL_MS);
+  if (intervalMs === null) return null;
 
   // A sweep is slowest exactly when the provider is struggling, which is when
   // the interval is most likely to fire again before it finishes. Two

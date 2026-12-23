@@ -69,7 +69,10 @@ import { getBillStatus } from "../linq/bills";
 import { getOfframpStatus } from "../linq/client";
 import { getOnrampStatus } from "../linq/onramp";
 import { isTerminalOrderStatus } from "../linq/providerStatus";
-import { runOrderReconciliationJob } from "../jobs/orderReconciliation";
+import {
+  runOrderReconciliationJob,
+  startOrderReconciliationJob,
+} from "../jobs/orderReconciliation";
 
 const mockOnramp = getOnrampStatus as jest.Mock;
 const mockBill = getBillStatus as jest.Mock;
@@ -341,5 +344,90 @@ describe("order reconciliation sweep", () => {
     for (const status of ["payment_failed", "successful", "disbursement_complete", "REFUNDED"]) {
       expect(isTerminalOrderStatus(status)).toBe(true);
     }
+  });
+});
+
+describe("starting the sweep", () => {
+  const original = process.env.ORDER_RECONCILIATION_INTERVAL_MS;
+  let timer: NodeJS.Timeout | null = null;
+  let intervalSpy: jest.SpyInstance;
+  let warnSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    jest.useFakeTimers({ now: NOW });
+    intervalSpy = jest.spyOn(global, "setInterval");
+    warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    if (timer) clearInterval(timer);
+    timer = null;
+    // Before the real timers return, or restoring the spy would put the fake
+    // setInterval back.
+    intervalSpy.mockRestore();
+    jest.useRealTimers();
+    if (original === undefined) delete process.env.ORDER_RECONCILIATION_INTERVAL_MS;
+    else process.env.ORDER_RECONCILIATION_INTERVAL_MS = original;
+  });
+
+  const start = (value?: string) => {
+    if (value === undefined) delete process.env.ORDER_RECONCILIATION_INTERVAL_MS;
+    else process.env.ORDER_RECONCILIATION_INTERVAL_MS = value;
+    timer = startOrderReconciliationJob();
+    return timer;
+  };
+
+  // docker-compose.yml passes the setting as an empty text when nobody made
+  // it. That used to become NaN, and the sweep never started.
+  it.each([
+    ["not set", undefined],
+    ["empty", ""],
+    ["blank", "  "],
+  ])("runs every minute, without a warning, when the setting is %s", (_label, value) => {
+    expect(start(value)).not.toBeNull();
+    expect(intervalSpy).toHaveBeenCalledWith(expect.any(Function), 60_000);
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  // "30s" used to be read as 30 milliseconds.
+  it.each(["often", "30s", "1.5", "99999999999"])(
+    "runs every minute, with one warning, when the setting is %j",
+    (value) => {
+      expect(start(value)).not.toBeNull();
+      expect(intervalSpy).toHaveBeenCalledWith(expect.any(Function), 60_000);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("ORDER_RECONCILIATION_INTERVAL_MS"),
+      );
+    },
+  );
+
+  it("uses a whole number as it is", () => {
+    expect(start("120000")).not.toBeNull();
+    expect(intervalSpy).toHaveBeenCalledWith(expect.any(Function), 120_000);
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  // The runbook in docs/ngn-rails.md pauses the sweep this way.
+  it.each(["0", "-1"])("stays off, without a warning, at %s", (value) => {
+    expect(start(value)).toBeNull();
+    expect(intervalSpy).not.toHaveBeenCalled();
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it("does not start a second sweep while the first is still running", async () => {
+    let answer: (live: Row) => void = () => {};
+    mockOnramp.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    seedNgn();
+
+    start("1000");
+    await jest.advanceTimersByTimeAsync(1000);
+
+    expect(mockOnramp).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("previous sweep still running"));
+
+    answer({ status: "completed", amount: 25, amountNgn: 41250 });
+    await jest.advanceTimersByTimeAsync(0);
+    expect(tables.ngnOrder[0].status).toBe("completed");
   });
 });

@@ -16,6 +16,7 @@ import {
   type OrderAgeBucket,
   type OrderRail,
 } from "../metrics";
+import { readJobIntervalMs } from "../utils/env";
 
 export const DEFAULT_STUCK_ORDERS_INTERVAL_MS = 60_000;
 
@@ -131,13 +132,8 @@ export function startStuckOrdersGaugeJob(
 ): { stop: () => void } | null {
   const intervalMs =
     options.intervalMs ??
-    parseInt(
-      process.env.STUCK_ORDERS_GAUGE_INTERVAL_MS ?? `${DEFAULT_STUCK_ORDERS_INTERVAL_MS}`,
-      10,
-    );
-  if (Number.isNaN(intervalMs) || intervalMs <= 0) {
-    return null;
-  }
+    readJobIntervalMs("STUCK_ORDERS_GAUGE_INTERVAL_MS", DEFAULT_STUCK_ORDERS_INTERVAL_MS);
+  if (intervalMs === null || intervalMs <= 0) return null;
 
   let running = false;
   const run = () => {
