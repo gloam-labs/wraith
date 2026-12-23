@@ -294,6 +294,7 @@ A complete, production-grade OpenAPI 3.0 specification is generated from the sha
 
 - **[openapi.json](./docs/openapi.json)**
 - **[Client coverage](./docs/client-coverage.md)** — which of the Go, react-query and Python clients reaches which route group, and which gaps are deliberate
+- **[Platform fees and ledger](./docs/fees.md)** — `/fees` calculation, proportional pricing, environment variables, waiver procedure, and the `/fees/report` audit ledger
 
 You can use this file to explore the API, generate client SDKs, or import it into tools like:
 
@@ -1430,8 +1431,9 @@ A status answer marked `stale: true` is our last recorded status while the
 provider is unreachable, not a live one, and omits the fields only the
 provider holds (bank details on an onramp, the deposit `wallet` on a bill).
 
-> The fee routes (`GET /fees`) are deliberately not described in this section;
-> issue #417 covers their documentation.
+> For complete documentation of the platform fee routes (`GET /fees` and `GET /fees/report`),
+> configuration variables, exact stroop rounding rules, fee bases, and audit reporting,
+> see [docs/fees.md](docs/fees.md).
 
 ***
 
