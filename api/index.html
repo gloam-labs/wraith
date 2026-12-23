@@ -373,7 +373,7 @@ open delivering nothing. GraphQL subscriptions work the same way on
 <pre><code class="bash"><span class="hl-0">curl</span><span class="hl-1"> </span><span class="hl-2">http://localhost:3000/status</span>
 </code><button type="button">Copy</button></pre>
 
-<pre><code class="json"><span class="hl-1">{</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;ok&quot;</span><span class="hl-1">: </span><span class="hl-3">true</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;status&quot;</span><span class="hl-1">: </span><span class="hl-2">&quot;healthy&quot;</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;network&quot;</span><span class="hl-1">: </span><span class="hl-2">&quot;testnet&quot;</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;lastIndexedLedger&quot;</span><span class="hl-1">: </span><span class="hl-5">5842100</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;last_indexed_ledger&quot;</span><span class="hl-1">: </span><span class="hl-5">5842100</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;latestLedger&quot;</span><span class="hl-1">: </span><span class="hl-5">5842102</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;lagLedgers&quot;</span><span class="hl-1">: </span><span class="hl-5">2</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;startedAt&quot;</span><span class="hl-1">: </span><span class="hl-2">&quot;2025-10-01T10:00:00.000Z&quot;</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;uptimeSeconds&quot;</span><span class="hl-1">: </span><span class="hl-5">3600</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;totalIndexed&quot;</span><span class="hl-1">: </span><span class="hl-5">12430</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;networks&quot;</span><span class="hl-1">: {</span><br/><span class="hl-1">    </span><span class="hl-4">&quot;testnet&quot;</span><span class="hl-1">: { </span><span class="hl-4">&quot;lastIndexedLedger&quot;</span><span class="hl-1">: </span><span class="hl-5">5842100</span><span class="hl-1">, </span><span class="hl-4">&quot;latestLedger&quot;</span><span class="hl-1">: </span><span class="hl-5">5842102</span><span class="hl-1">, </span><span class="hl-4">&quot;lagLedgers&quot;</span><span class="hl-1">: </span><span class="hl-5">2</span><span class="hl-1">, </span><span class="hl-4">&quot;running&quot;</span><span class="hl-1">: </span><span class="hl-3">true</span><span class="hl-1"> }</span><br/><span class="hl-1">  },</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;dependencies&quot;</span><span class="hl-1">: {</span><br/><span class="hl-1">    </span><span class="hl-4">&quot;railsUsable&quot;</span><span class="hl-1">: </span><span class="hl-3">true</span><span class="hl-1">,</span><br/><span class="hl-1">    </span><span class="hl-4">&quot;dependencies&quot;</span><span class="hl-1">: {},</span><br/><span class="hl-1">    </span><span class="hl-4">&quot;boundMs&quot;</span><span class="hl-1">: </span><span class="hl-5">900000</span><br/><span class="hl-1">  },</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;dependency_status_bound_ms&quot;</span><span class="hl-1">: </span><span class="hl-5">900000</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;cache&quot;</span><span class="hl-1">: {</span><br/><span class="hl-1">    </span><span class="hl-4">&quot;enabled&quot;</span><span class="hl-1">: </span><span class="hl-3">false</span><span class="hl-1">,</span><br/><span class="hl-1">    </span><span class="hl-4">&quot;state&quot;</span><span class="hl-1">: </span><span class="hl-2">&quot;disabled&quot;</span><span class="hl-1">,</span><br/><span class="hl-1">    </span><span class="hl-4">&quot;serving&quot;</span><span class="hl-1">: </span><span class="hl-3">false</span><br/><span class="hl-1">  }</span><br/><span class="hl-1">}</span>
+<pre><code class="json"><span class="hl-1">{</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;ok&quot;</span><span class="hl-1">: </span><span class="hl-3">true</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;status&quot;</span><span class="hl-1">: </span><span class="hl-2">&quot;healthy&quot;</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;network&quot;</span><span class="hl-1">: </span><span class="hl-2">&quot;testnet&quot;</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;lastIndexedLedger&quot;</span><span class="hl-1">: </span><span class="hl-5">5842100</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;last_indexed_ledger&quot;</span><span class="hl-1">: </span><span class="hl-5">5842100</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;latestLedger&quot;</span><span class="hl-1">: </span><span class="hl-5">5842102</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;lagLedgers&quot;</span><span class="hl-1">: </span><span class="hl-5">2</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;startedAt&quot;</span><span class="hl-1">: </span><span class="hl-2">&quot;2025-10-01T10:00:00.000Z&quot;</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;uptimeSeconds&quot;</span><span class="hl-1">: </span><span class="hl-5">3600</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;totalIndexed&quot;</span><span class="hl-1">: </span><span class="hl-5">12430</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;networks&quot;</span><span class="hl-1">: {</span><br/><span class="hl-1">    </span><span class="hl-4">&quot;testnet&quot;</span><span class="hl-1">: { </span><span class="hl-4">&quot;lastIndexedLedger&quot;</span><span class="hl-1">: </span><span class="hl-5">5842100</span><span class="hl-1">, </span><span class="hl-4">&quot;latestLedger&quot;</span><span class="hl-1">: </span><span class="hl-5">5842102</span><span class="hl-1">, </span><span class="hl-4">&quot;lagLedgers&quot;</span><span class="hl-1">: </span><span class="hl-5">2</span><span class="hl-1">, </span><span class="hl-4">&quot;running&quot;</span><span class="hl-1">: </span><span class="hl-3">true</span><span class="hl-1"> }</span><br/><span class="hl-1">  },</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;rails&quot;</span><span class="hl-1">: { </span><span class="hl-4">&quot;configured&quot;</span><span class="hl-1">: </span><span class="hl-3">true</span><span class="hl-1"> },</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;dependencies&quot;</span><span class="hl-1">: {</span><br/><span class="hl-1">    </span><span class="hl-4">&quot;railsConfigured&quot;</span><span class="hl-1">: </span><span class="hl-3">true</span><span class="hl-1">,</span><br/><span class="hl-1">    </span><span class="hl-4">&quot;railsUsable&quot;</span><span class="hl-1">: </span><span class="hl-3">true</span><span class="hl-1">,</span><br/><span class="hl-1">    </span><span class="hl-4">&quot;dependencies&quot;</span><span class="hl-1">: {},</span><br/><span class="hl-1">    </span><span class="hl-4">&quot;boundMs&quot;</span><span class="hl-1">: </span><span class="hl-5">900000</span><br/><span class="hl-1">  },</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;dependency_status_bound_ms&quot;</span><span class="hl-1">: </span><span class="hl-5">900000</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;cache&quot;</span><span class="hl-1">: {</span><br/><span class="hl-1">    </span><span class="hl-4">&quot;enabled&quot;</span><span class="hl-1">: </span><span class="hl-3">false</span><span class="hl-1">,</span><br/><span class="hl-1">    </span><span class="hl-4">&quot;state&quot;</span><span class="hl-1">: </span><span class="hl-2">&quot;disabled&quot;</span><span class="hl-1">,</span><br/><span class="hl-1">    </span><span class="hl-4">&quot;serving&quot;</span><span class="hl-1">: </span><span class="hl-3">false</span><br/><span class="hl-1">  }</span><br/><span class="hl-1">}</span>
 </code><button type="button">Copy</button></pre>
 
 <p><code>last_indexed_ledger</code> is a snake_case alias of <code>lastIndexedLedger</code> — the same
@@ -383,6 +383,10 @@ selector. <code>networks</code> reports every running loop regardless of the sel
 single response shows one chain falling behind while the other is healthy.</p>
 <p>When RPC or rails are impaired, the route responds with HTTP 200 and <code>&quot;status&quot;: &quot;degraded&quot;</code>,
 setting <code>stale: true</code>, <code>as_of_ledger</code>, and the <code>X-Data-Stale: true</code> response header.</p>
+<p><code>rails.configured</code> reports whether the naira rails are configured on this
+deployment (the provider key is present). It is configuration only — <code>/status</code>
+never calls the provider to answer it — and it is distinct from indexer
+health: both can be true or false independently.</p>
 <p><code>dependencies</code> reports passive observations from real provider calls (never
 live probes) within <code>dependency_status_bound_ms</code>. Observations are
 last-call-wins, so a subsequent healthy call clears a prior failure
@@ -465,6 +469,18 @@ dashboards, and alerting.</p>
 <td>histogram</td>
 <td><code>provider</code>, <code>operation</code>, <code>outcome</code></td>
 <td>Time inside a payment-provider call (Linq), separately from the request. Same unit and buckets as the HTTP histogram: <code>http_request_duration_seconds - provider_request_duration_seconds</code> is wraith's own time. <code>operation</code> is a fixed list (<code>offramp_order</code>, <code>bill_pay</code>, …), never a URL.</td>
+</tr>
+<tr>
+<td><code>xlm_price_fetches_total</code></td>
+<td>counter</td>
+<td><code>outcome</code></td>
+<td>XLM price fetches from Horizon. Every XLM quote and order depends on this call, and it does not go through the provider client, so the provider metrics never saw it fail. <code>outcome</code> is one of <code>success</code>, <code>http_error</code>, <code>timeout</code>, <code>unreachable</code>, <code>bad_book</code> (empty/crossed/non-numeric book, or a non-JSON answer), <code>out_of_band</code> (a mid outside the sanity band) — never a URL, never a price. Counted once per fetch, not per caller: concurrent callers share one in-flight fetch and a cached price is not a fetch. Each failure also writes one structured <code>xlm_price.fetch_failed</code> log line naming the outcome.</td>
+</tr>
+<tr>
+<td><code>xlm_price_fetch_duration_seconds</code></td>
+<td>histogram</td>
+<td><code>outcome</code></td>
+<td>Time spent fetching the XLM price, failures included. Same buckets as the HTTP/provider histograms, so a Horizon that is getting slow is visible before it starts hitting the 8 s fetch timeout.</td>
 </tr>
 </tbody>
 </table>
@@ -1081,6 +1097,54 @@ optionally filtered by <code>provider</code>. It is cached for five minutes.</p>
 <pre><code class="json"><span class="hl-1">{</span><br/><span class="hl-1">  </span><span class="hl-4">&quot;bundles&quot;</span><span class="hl-1">: [</span><br/><span class="hl-1">    { </span><span class="hl-4">&quot;provider&quot;</span><span class="hl-1">: </span><span class="hl-2">&quot;MTN&quot;</span><span class="hl-1">, </span><span class="hl-4">&quot;code&quot;</span><span class="hl-1">: </span><span class="hl-2">&quot;mtn-1gb-30d&quot;</span><span class="hl-1">, </span><span class="hl-4">&quot;label&quot;</span><span class="hl-1">: </span><span class="hl-2">&quot;1 GB / 30 days&quot;</span><span class="hl-1">, </span><span class="hl-4">&quot;megabytes&quot;</span><span class="hl-1">: </span><span class="hl-5">1024</span><span class="hl-1">, </span><span class="hl-4">&quot;validityDays&quot;</span><span class="hl-1">: </span><span class="hl-5">30</span><span class="hl-1">, </span><span class="hl-4">&quot;amountNgn&quot;</span><span class="hl-1">: </span><span class="hl-5">500</span><span class="hl-1"> }</span><br/><span class="hl-1">  ]</span><br/><span class="hl-1">}</span>
 </code><button type="button">Copy</button></pre>
 
+<p><code>GET /ngn/availability</code> answers <code>{ &quot;available&quot;: true }</code> when the naira rails are
+configured on this deployment and the request is for mainnet. It makes no
+provider call. Otherwise it answers <code>503</code> (<code>not_configured</code>) or <code>400</code>
+(<code>mainnet_only</code>).</p>
+<p>The money-moving naira routes are documented in the OpenAPI spec, with
+request, response and error shapes; <code>docs/ngn-rails.md</code> is the prose version.
+All are mainnet only and answer failures as <code>{ error, code }</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Route</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>POST /ngn/customers</code></td>
+<td>Provision a customer once per person; safe to repeat</td>
+</tr>
+<tr>
+<td><code>POST /ngn/customers/kyc</code></td>
+<td>Verify a customer by NIN (never stored, logged or returned)</td>
+</tr>
+<tr>
+<td><code>GET /ngn/onramp/rate?coin=xlm</code></td>
+<td>Current naira rate per unit of <code>coin</code> (<code>xlm</code> or <code>usdc</code>)</td>
+</tr>
+<tr>
+<td><code>POST /ngn/onramp/orders</code></td>
+<td>Create an order; returns the bank account to pay into</td>
+</tr>
+<tr>
+<td><code>GET /ngn/onramp/orders/:orderId?customerRef=&lt;customer-ref&gt;</code></td>
+<td>Onramp order status; both identifiers required</td>
+</tr>
+<tr>
+<td><code>POST /ngn/bills</code></td>
+<td>Create a bill order; returns the deposit address to pay</td>
+</tr>
+<tr>
+<td><code>GET /ngn/bills/:orderId?customerRef=&lt;customer-ref&gt;</code></td>
+<td>Bill order status; both identifiers required</td>
+</tr>
+</tbody>
+</table>
+<p>A status answer marked <code>stale: true</code> is our last recorded status while the
+provider is unreachable, not a live one, and omits the fields only the
+provider holds (bank details on an onramp, the deposit <code>wallet</code> on a bill).</p>
 <blockquote>
 <p>The fee routes (<code>GET /fees</code>) are deliberately not described in this section;
 issue #417 covers their documentation.</p>
@@ -1581,8 +1645,8 @@ these routes are live and called by the wallet today.</p>
 </code><button type="button">Copy</button></pre>
 
 <h3 id="configuration" class="tsd-anchor-link">Configuration<a href="#configuration" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h3>
-<p>By default, the CLI connects to the public Wraith instance (<code>https://api.wraith.veil.co</code>). You can point it to a self-hosted instance or a local development server by setting the <code>WRAITH_URL</code> environment variable:</p>
-<pre><code class="bash"><span class="hl-3">export</span><span class="hl-1"> </span><span class="hl-9">WRAITH_URL</span><span class="hl-1">=</span><span class="hl-2">&quot;http://localhost:3000&quot;</span>
+<p>Set the target Wraith API server via <code>WRAITH_URL</code> or <code>--url</code> (there is no built-in default host; use <code>http://localhost:3000</code> for local development). You can also select a network with <code>WRAITH_NETWORK</code> or <code>--network &lt;testnet|mainnet&gt;</code>, and configure HTTP timeouts with <code>--timeout &lt;ms&gt;</code> (default <code>15000</code>). See <a href="cli/README.md">cli/README.md</a> for full details.</p>
+<pre><code class="bash"><span class="hl-3">export</span><span class="hl-1"> </span><span class="hl-9">WRAITH_URL</span><span class="hl-1">=</span><span class="hl-2">&quot;http://localhost:3000&quot;</span><br/><span class="hl-3">export</span><span class="hl-1"> </span><span class="hl-9">WRAITH_NETWORK</span><span class="hl-1">=</span><span class="hl-2">&quot;testnet&quot;</span>
 </code><button type="button">Copy</button></pre>
 
 <h3 id="commands-examples" class="tsd-anchor-link">Commands &amp; Examples<a href="#commands-examples" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h3>
