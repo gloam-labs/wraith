@@ -1354,8 +1354,10 @@ A status answer marked `stale: true` is our last recorded status while the
 provider is unreachable, not a live one, and omits the fields only the
 provider holds (bank details on an onramp, the deposit `wallet` on a bill).
 
-> The fee routes (`GET /fees`) are deliberately not described in this section;
-> issue #417 covers their documentation.
+> The fee routes (`GET /fees` and `GET /fees/report`) are documented in
+> **[docs/fees.md](docs/fees.md)**: what each route returns, the full table of
+> `VEIL_FEE_*` environment variables, worked examples of the percent/floor/cap
+> rules, and how to waive the fee.
 
 ***
 
@@ -1436,10 +1438,18 @@ Pagination uses `limit` (1–1000, default 100) and `offset` (non-negative, defa
 Refreshes are owned by the worker; there is no public refresh endpoint.
 
 The database must already contain working `ohlc.candles_*` tables and
-`ohlc.refresh_candles_*()` functions. They are not installed by Prisma's current
-startup path; the legacy `sql/001_ohlc_aggregates.sql` requires separate repair
-and deployment. These legacy aggregates do not separate networks, so they
-must not be used with a database containing transfers from multiple networks.
+`ohlc.refresh_candles_*()` functions. Apply them once with:
+
+```bash
+psql -d wraith -f sql/001_ohlc_aggregates.sql
+```
+
+The file is safe to run more than once (`IF NOT EXISTS`, `CREATE OR REPLACE`).
+The aggregate columns (`open_price`, `high_price`, `low_price`, `close_price`)
+hold transfer **amounts** in the token's smallest unit — not prices. "Open" is
+the first amount transferred in the bucket; "close" is the last. These
+aggregates do not separate networks, so they must not be used with a database
+containing transfers from multiple networks.
 
 The read route and scheduled refresh share one opt-in: set
 `OHLC_REFRESH_INTERVAL_MS=60000` to enable both after those database prerequisites
