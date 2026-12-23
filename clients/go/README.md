@@ -128,98 +128,39 @@ balance can differ from the on-chain balance.
 | `tokens`    | `tokens.New(c)`       | `List`                                        |
 | `hostfn`    | `hostfn.New(c)`       | `Logs`                                        |
 
-Options: `wraith.WithHTTPClient(*http.Client)` and `wraith.WithHeader(k, v)`.
-`c.With(options...)` returns a copy of a client with more options.
+Options: `wraith.WithHTTPClient(*http.Client)`, `wraith.WithHeader(k, v)`, and `wraith.WithNetwork(network)`.
 
-### Webhooks
+## Networks
 
-`List` and `Deliveries` need the secret the subscription was created with. Give
-it with `WithSecret`:
+Wraith stores testnet and mainnet data in the same deployment. You can select the network either globally on the client or per call:
 
-```go
-hooks := webhooks.New(c).WithSecret(os.Getenv("WEBHOOK_SECRET"))
-own, err := hooks.List(ctx) // the subscriptions created with this secret
-log, err := hooks.Deliveries(ctx, id, &webhooks.DeliveriesParams{Status: "failed"})
-```
+### Default network for a client
 
-Without it the API answers 401 (`Code` is `unauthorized`). An unknown id and an
-id with another secret both answer 404 (`not_found`).
-
-## Errors
-
-Non-2xx responses return `*wraith.APIError` with the following fields:
-
-- `StatusCode` (`int`) — HTTP status code of the response.
-- `Code` (`string`) — stable machine-readable `code` from the JSON body (empty when absent).
-- `Message` (`string`) — human-readable `error` from the JSON body, or the trimmed raw body.
-- `RetryAfter` (`time.Duration`) — parsed `Retry-After` header duration (e.g. on `429`), or `0` when absent.
-
-## Breaking changes
-
-### `transfers.ByTx` now decodes the real response (behaviour fix)
-
-`ByTx` previously decoded a bare JSON array, but
-`GET /transfers/tx/{txHash}` returns an object, `{"transfers":[...]}` — so it
-failed against a real server every time. It now unwraps that envelope. The
-signature is unchanged: `ByTx(ctx, txHash) ([]Transfer, error)`.
-
-### `transfers.Page.Total` is now `*int`
-
-The API only returns `total` when the caller passes `includeTotal=true`. An
-absent field is meaningfully different from zero — returning 0 previously
-meant both "not requested" and "no results". Code that read `page.Total`
-unconditionally should now check for nil. With `tc` a `*transfers.Client`:
+Use `wraith.WithNetwork` to set the default network for all requests made through that client:
 
 ```go
-page, _ := tc.Incoming(ctx, addr, &transfers.ListParams{IncludeTotal: true})
-if page.Total != nil {
-    fmt.Println("total:", *page.Total)
-}
+c := wraith.New("https://wraith.example.com", wraith.WithNetwork("mainnet"))
 ```
 
-### `transfers.Page.HasMore bool` added
+Valid values are `"testnet"` and `"mainnet"` (case-insensitive). Supplying an unknown network name is rejected client-side with a clear validation error before any HTTP request is sent.
 
-The primary pagination signal. The API always returns `hasMore`; `Total` is
-only present when explicitly requested and is slower to compute.
+### Per-call override
 
-### `transfers.ListParams.IncludeTotal bool` added
-
-Setting it sends `includeTotal=true`, which is what makes the API include
-`total` (decoded into `Page.Total *int`) in the response.
-
-### `webhooks.Subscription.Filter` is now `*WebhookFilter` (was `*string`)
-
-Previously `*string`, which could not decode the actual filter object the API
-returns. Any subscription with a filter set would fail to decode before this
-fix. The new type is:
+Every resource params struct has an optional `Network` field (`string`). When set, it overrides the client's default for that specific call by sending the `network` query parameter:
 
 ```go
-type WebhookFilter struct {
-    Contract  *string `json:"contract,omitempty"`
-    From      *string `json:"from,omitempty"`
-    To        *string `json:"to,omitempty"`
-    MinAmount *string `json:"min_amount,omitempty"`
-}
+// Read testnet on a client configured for mainnet:
+page, err := tc.Incoming(ctx, address, &transfers.ListParams{
+	Network: "testnet",
+	Limit:   wraith.IntPtr(50),
+})
 ```
 
-Every field is optional, and `min_amount` is a string, matching
-`webhookFilterSchema`. A `nil` `Filter` on a `Subscription` means no filter
-is configured (the API returns `"filter": null`).
+### Breaking changes
 
-### `status.Status` gains `Status`, `Network`, and `Networks`; ledger fields are now `*int64`
-
-The `/status` response has always included these fields; the struct was
-missing them. The added fields are `Status string` (`"healthy"` or
-`"degraded"`), `Network string`, and
-`Networks map[string]NetworkStatus`, where `NetworkStatus` carries
-`LastIndexedLedger`, `LatestLedger`, and `LagLedgers` (each `*int64`),
-`Running bool`, and `Reason string`.
-
-Breaking: `status.Status.LastIndexedLedger`, `LatestLedger`, and
-`LagLedgers` changed from `int64` to `*int64` (nullable) to match the API —
-the server returns `null` for these when the indexer has not committed a
-ledger yet or the latest ledger is unknown. Check for nil before
-dereferencing.
+To support per-call network selection and filtering:
+- `accounts.Client.Summary(ctx, address, params *accounts.SummaryParams)` now takes an optional `*accounts.SummaryParams` containing `ContractID` and `Network`. Pass `nil` to preserve previous behaviour.
+- `status.Client.Get(ctx, params *status.GetParams)` now takes an optional `*status.GetParams` containing `Network`. Pass `nil` to preserve previous behaviour.
 
 ## Coverage
 
@@ -247,8 +188,8 @@ The full table — every client, and why each gap is open or deliberate — is
 that row in the same PR.
 
 One per-client gap sits outside that table because it is about how the calls
-behave, not which routes exist: the client cannot select a network or filter a
-summary (#412).
+behave, not which routes exist: the client drops the API's error code (#410). (Network
+selection and summary filtering are implemented; see [Networks](#networks)).
 
 ## Development
 

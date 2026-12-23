@@ -41,6 +41,7 @@ type Page struct {
 
 // TransfersParams are the optional filters for Transfers.
 type TransfersParams struct {
+	Network    string
 	Contract   string
 	TokenID    string
 	Address    string
@@ -56,6 +57,7 @@ func (p *TransfersParams) query() url.Values {
 	if p == nil {
 		return q
 	}
+	wraith.AddString(q, "network", p.Network)
 	wraith.AddString(q, "contract", p.Contract)
 	wraith.AddString(q, "token_id", p.TokenID)
 	wraith.AddString(q, "address", p.Address)

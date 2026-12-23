@@ -296,3 +296,10 @@ func TestListParamsNilProducesEmptyQuery(t *testing.T) {
 		t.Errorf("nil params query = %q, want empty", got)
 	}
 }
+
+func TestListParamsNetwork(t *testing.T) {
+	p := &transfers.ListParams{Network: "mainnet"}
+	if got := p.Query().Get("network"); got != "mainnet" {
+		t.Errorf("network = %q, want mainnet", got)
+	}
+}

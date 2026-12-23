@@ -51,7 +51,7 @@ func TestGet(t *testing.T) {
 	defer srv.Close()
 
 	c := status.New(wraith.New(srv.URL))
-	st, err := c.Get(context.Background())
+	st, err := c.Get(context.Background(), nil)
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
@@ -138,7 +138,7 @@ func TestGetDegradedNullLedgers(t *testing.T) {
 	defer srv.Close()
 
 	c := status.New(wraith.New(srv.URL))
-	st, err := c.Get(context.Background())
+	st, err := c.Get(context.Background(), nil)
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
@@ -165,5 +165,28 @@ func TestGetDegradedNullLedgers(t *testing.T) {
 	}
 	if tn.Reason != "indexer loop not started" {
 		t.Errorf("Networks[testnet].Reason = %q, want the unstarted reason", tn.Reason)
+	}
+}
+
+func TestGetWithNetwork(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/status" {
+			t.Errorf("path = %q", r.URL.Path)
+		}
+		if q := r.URL.Query().Get("network"); q != "mainnet" {
+			t.Errorf("network = %q, want mainnet", q)
+		}
+		w.Header().Set("content-type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"lastIndexedLedger":100,"latestLedger":102,"lagLedgers":2,"startedAt":"t","uptimeSeconds":3600,"totalIndexed":5000}`))
+	}))
+	defer srv.Close()
+
+	c := status.New(wraith.New(srv.URL))
+	st, err := c.Get(context.Background(), &status.GetParams{Network: "mainnet"})
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if !st.OK {
+		t.Errorf("expected OK = true")
 	}
 }
