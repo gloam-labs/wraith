@@ -12,6 +12,7 @@ import {
   recordOrderTerminal,
   terminalStatusOf,
   recordChainTip,
+  recordCursorAhead,
   recordDisplayAmountFallback,
   recordTombstoneCheck,
   initTombstoneMetrics,
@@ -77,6 +78,7 @@ describe("Prometheus metrics (#39)", () => {
       expect(res.text).toContain("# TYPE transfers_stored_total counter");
       expect(res.text).toContain("# TYPE rpc_errors_total counter");
       expect(res.text).toContain("# TYPE chain_tip_ledger gauge");
+      expect(res.text).toContain("# TYPE indexer_cursor_ahead_ledgers gauge");
       expect(res.text).toContain("# TYPE last_indexed_ledger gauge");
       expect(res.text).toContain("# TYPE db_query_duration_seconds histogram");
       expect(res.text).toContain("# TYPE display_amount_fallbacks_total counter");
@@ -92,6 +94,7 @@ describe("Prometheus metrics (#39)", () => {
       lastIndexedLedger.set({ network: "testnet" }, 987_654);
       recordRpcError("testnet", "retry");
       recordChainTip("testnet", 1050);
+      recordCursorAhead("testnet", 0);
       recordTombstoneCheck("testnet", "failed");
       recordDisplayAmountFallback("bad_amount");
 
@@ -105,6 +108,7 @@ describe("Prometheus metrics (#39)", () => {
       expect(res.text).toContain('last_indexed_ledger{network="testnet"} 987654');
       expect(res.text).toContain('rpc_errors_total{network="testnet",outcome="retry"} 1');
       expect(res.text).toContain('chain_tip_ledger{network="testnet"} 1050');
+      expect(res.text).toContain('indexer_cursor_ahead_ledgers{network="testnet"} 0');
       expect(res.text).toContain('tombstone_checks_total{network="testnet",outcome="failed"} 1');
       expect(res.text).toContain('display_amount_fallbacks_total{reason="bad_amount"} 1');
     });
