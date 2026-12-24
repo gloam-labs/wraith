@@ -61,7 +61,10 @@ jest.mock("../db", () => ({
   prisma: { ngnOrder: model("ngnOrder"), offrampOrder: model("offrampOrder") },
 }));
 
-jest.mock("../linq/onramp", () => ({ getOnrampStatus: jest.fn() }));
+jest.mock("../linq/onramp", () => ({
+  ...jest.requireActual("../linq/onramp"),
+  getOnrampStatus: jest.fn(),
+}));
 jest.mock("../linq/bills", () => ({ getBillStatus: jest.fn() }));
 jest.mock("../linq/client", () => ({ getOfframpStatus: jest.fn() }));
 

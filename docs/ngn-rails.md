@@ -538,6 +538,17 @@ id belongs to": the offramp table first, then `NgnOrder`. An id in neither is
 logged and ignored; nothing here creates a row, because an event for an order we
 never placed is not ours to act on.
 
+The network an event is looked up on is decided per rail. An event that names a
+valid `network` explicitly is looked up there; an invalid name is ignored. When
+the event omits it — as real deliveries do — an off-ramp row is looked up on the
+deployment's configured network (`STELLAR_NETWORK`), because off-ramp rows follow
+the request network, while an onramp or bill row is looked up on
+`ONRAMP_NETWORK` (`mainnet`, `src/linq/onramp.ts`), the one network
+`assertOnrampNetwork` lets those orders exist on. So under the documented live
+settings (`STELLAR_NETWORK=testnet`, `NETWORKS=testnet,mainnet`) a bill webhook
+still finds its `(mainnet, orderId)` row and its failure is recorded as a
+mainnet incident.
+
 Reconciliation is idempotent per event and order-safe for finished orders — it
 writes settled figures to a row keyed on the order id, ignores late non-terminal
 events (such as `order.processing` arriving after `order.completed` or
