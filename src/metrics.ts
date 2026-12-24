@@ -845,6 +845,75 @@ export const chainTipLedger = new Gauge({
 });
 
 /**
+ * How far the saved cursor sits above the chain tip, per network (#451).
+ *
+ * Zero in normal running. Non-zero means the cursor names ledgers the chain
+ * no longer has: a testnet reset restarted ledger sequences from the beginning
+ * while the saved cursor stayed in the millions, an RPC URL pointed at a
+ * different chain, or a database copied from another environment. The loop
+ * deliberately does not repair this on its own — see the runbook in
+ * `docs/testnet-reset.md` — so the gauge is the standing signal until an
+ * operator acts.
+ */
+export const indexerCursorAheadLedgers = new Gauge({
+  name: "indexer_cursor_ahead_ledgers",
+  help: "Ledgers the saved cursor sits above the chain tip, per network; zero in normal running",
+  labelNames: ["network"] as const,
+  registers: [registry],
+});
+
+/**
+ * How many ledgers above the tip a cursor may sit before it counts as ahead.
+ *
+ * Not zero, and not magic: the loop deliberately stays `TIP_LAG` (2) ledgers
+ * behind the tip it last saw, and two RPC nodes can briefly disagree about the
+ * tip by a handful of ledgers. A margin of 10 absorbs both without ever
+ * hiding a reset, which displaces the cursor by millions.
+ */
+export const CURSOR_AHEAD_MARGIN_LEDGERS = 10;
+
+/**
+ * Whether a saved cursor is ahead of the chain tip by more than the margin.
+ *
+ * Pure on purpose (#451): the decision is worth testing on its own, apart from
+ * the loop that acts on it, because the loop is hard to drive in a test and
+ * the comparison is easy to get subtly wrong — a negative lag must not read as
+ * "caught up".
+ */
+export function cursorAheadOfTip(
+  cursor: number | null,
+  tip: number | null,
+  margin: number = CURSOR_AHEAD_MARGIN_LEDGERS,
+): boolean {
+  if (typeof cursor !== "number" || typeof tip !== "number") return false;
+  return cursor - tip > margin;
+}
+
+/**
+ * Whether an indexer is caught up, given a tip and a saved cursor.
+ *
+ * `maxLag` is the tolerated lag. A cursor *ahead* of the tip is not caught up:
+ * after a testnet reset the lag goes negative, and a bare `lag <= maxLag` reads
+ * that as healthy — the exact comparison `/status` and `/readyz` used to make.
+ * A missing cursor or tip is also not caught up; it is unknown.
+ */
+export function isIndexerCaughtUp(
+  tip: number | null,
+  cursor: number | null,
+  maxLag: number,
+): boolean {
+  if (typeof tip !== "number" || typeof cursor !== "number") return false;
+  if (cursor > tip) return false;
+  return tip - cursor <= maxLag;
+}
+
+/** Record how far ahead of the tip a network's cursor sits; 0 clears it. */
+export function recordCursorAhead(network: Network, ledgers: number): void {
+  indexerCursorAheadLedgers.set({ network }, Math.max(0, ledgers));
+}
+
+
+/**
  * Wall-clock duration of instrumented database operations.
  *
  * Buckets run from 5ms to 10s: below 5ms nothing here is worth alerting on,

@@ -883,6 +883,9 @@ events_skipped_total{network="mainnet",reason="malformed"} 0
 # HELP chain_tip_ledger Latest chain tip ledger sequence observed, per network
 # TYPE chain_tip_ledger gauge
 chain_tip_ledger{network="mainnet"} 5842150
+# HELP indexer_cursor_ahead_ledgers Ledgers the saved cursor sits above the chain tip, per network; zero in normal running
+# TYPE indexer_cursor_ahead_ledgers gauge
+indexer_cursor_ahead_ledgers{network="mainnet"} 0
 ```
 
 | Metric | Type | Labels | What it says |
@@ -894,6 +897,7 @@ chain_tip_ledger{network="mainnet"} 5842150
 | `webhook_amount_skipped_total` | counter | `reason` | Webhook `amountNGN` values discarded. `implausible` is a number outside the accepted band; `unparseable` is neither a number nor a plain decimal string. The event's status is still applied, so this counts lost amounts, not lost events. Any sustained rate means the provider's amount format or scale has changed. |
 | `last_indexed_ledger` | gauge | `network` | Highest committed ledger. Against the chain tip, this is lag. |
 | `chain_tip_ledger` | gauge | `network` | Latest chain tip observed. Compared with `last_indexed_ledger`, it measures indexer lag. |
+| `indexer_cursor_ahead_ledgers` | gauge | `network` | Ledgers the saved cursor sits above the chain tip — zero in normal running, non-zero after a testnet reset, a repointed RPC URL or a database copied between environments. The loop reports it (`indexer.cursor_ahead` error line) but never repairs it; recovery is the operator runbook in `docs/testnet-reset.md`. |
 | `db_query_duration_seconds` | histogram | `operation` | Duration of instrumented DB operations, failures included. |
 | `http_requests_total` | counter | `method`, `route`, `status` | HTTP requests served. `route` is the full Express route *pattern* (e.g. `/search`, `/offramp/rate`, `/accounts/:address/transfers`), never the raw URL, so addresses and dynamic parameters never become label values; an unmatched request reports `route="unknown"`. |
 | `http_request_duration_seconds` | histogram | `method`, `route` | HTTP latency, 5 ms to 40 s. Labeled by method and full route pattern. No `status` label — the split is rarely worth the extra series. |
