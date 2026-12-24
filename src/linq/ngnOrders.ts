@@ -243,14 +243,22 @@ export async function reconcileNgnOrder(event: {
     }
   }
 
+  // Settled figures are only written on an ending, exactly as the offramp rail
+  // does: an in-flight status (e.g. `processing`) that happens to carry amounts
+  // would otherwise store an intermediate figure as the settled one, which the
+  // status routes then show as final. Endings here are a terminal status, a
+  // failure ending (e.g. `rejected`, which is not a terminal label), or a
+  // refund/reversal in progress carrying the figures it is unwinding.
+  const appliesEndingFigures = isTerminal !== null || isFailure || isUnwindMoving;
+
   await prisma.ngnOrder.update({
     where: { network_orderId: { network, orderId: event.orderId } },
     data: {
       status,
-      ...when<Prisma.NgnOrderUpdateInput>(event.amountStableCoin != null, {
+      ...when<Prisma.NgnOrderUpdateInput>(appliesEndingFigures && event.amountStableCoin != null, {
         settledStableCoin: String(event.amountStableCoin),
       }),
-      ...when<Prisma.NgnOrderUpdateInput>(persistSettledNgn, {
+      ...when<Prisma.NgnOrderUpdateInput>(appliesEndingFigures && persistSettledNgn, {
         settledNGN: String(event.amountNGN),
       }),
       ...when<Prisma.NgnOrderUpdateInput>(Boolean(event.txHash), {

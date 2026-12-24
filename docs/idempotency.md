@@ -113,7 +113,11 @@ delivery order. A different terminal status (such as `refunded` after
 `isFailureStatus`), or a refund/reversal in progress (such as `refund_pending`,
 matched by `isRefundOrReversalInProgress`) still passes through: an in-progress
 refund/reversal updates status so the reconciliation sweep picks the order up
-again without recording a money failure until the final ending arrives.
+again without recording a money failure until the final ending arrives. Settled
+figures are themselves written only when the arriving status is an ending — a
+terminal status, a failure ending, or a refund/reversal in progress — so an
+in-flight status that happens to carry amounts cannot store an intermediate
+figure as the settled one.
 
 ### `POST /ngn/onramp/orders` and `POST /ngn/bills`: **not idempotent**
 

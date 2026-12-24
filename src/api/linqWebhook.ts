@@ -91,7 +91,10 @@ export function createLinqWebhookRouter(): Router {
         const reconcilable = { ...event, amountNGN: amount.amountNGN };
 
         // Idempotent and terminal-order-safe: the update targets a row keyed on
-        // (network, orderId) and writes the settled figures. A redelivery of
+        // (network, orderId) and writes the settled figures — but only when the
+        // arriving status is an ending, so an in-flight status that happens to
+        // carry amounts cannot store an intermediate figure as the settled one.
+        // A redelivery of
         // the SAME event writes the same values a second time, which is a
         // no-op rather than a double-count (pinned in
         // __tests__/routes/idempotency.test.ts).
