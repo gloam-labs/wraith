@@ -1476,6 +1476,11 @@ export const ngnBillBodySchema = z
         "the user has already paid. An address the user controls — their own " +
         "wallet, never ours.",
     ),
+    bundleId: z.string().optional.openapi({
+      description:
+        "Opaque bundle identifier. Required for data billCategory; for other categories it is accepted but ignored. Pass through unchanged from `GET /ngn/bills/data-bundles`.",
+      example: "mtn-1gb-30d",
+    }),
   })
   .passthrough();
 

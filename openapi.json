@@ -2505,6 +2505,11 @@
                     "type": "string",
                     "pattern": "^G[A-Z2-7]{55}$",
                     "description": "Where the deposit is returned if the biller rejects the purchase after the user has already paid. An address the user controls — their own wallet, never ours. A classic Stellar account address (`G…`), not the smart-wallet contract (`C…`): the provider pays by classic operation, which cannot name a contract as its destination."
+                  },
+                  "bundleId": {
+                    "type": "string",
+                    "description": "Opaque bundle identifier. Required for data billCategory; for other categories it is accepted but ignored. Pass through unchanged from `GET /ngn/bills/data-bundles`.",
+                    "example": "mtn-1gb-30d"
                   }
                 },
                 "required": [
