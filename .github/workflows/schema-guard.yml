@@ -44,7 +44,7 @@ jobs:
       DATABASE_URL: postgresql://wraith_ci:wraith_ci@localhost:5432/wraith_ci
       DIRECT_DATABASE_URL: postgresql://wraith_ci:wraith_ci@localhost:5432/wraith_ci
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # The base branch's schema is read out of history below.
           fetch-depth: 0
