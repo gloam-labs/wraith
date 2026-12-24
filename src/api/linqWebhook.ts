@@ -5,13 +5,14 @@ import {
   parseEvent,
   readWebhookAmountNgn,
   resolveEventNetwork,
+  resolveNgnEventNetwork,
   verifySignature,
 } from "../linq/webhook";
 import { recordMoneyFailure } from "../linq/moneyFailures";
 import { reconcileNgnOrder } from "../linq/ngnOrders";
 import { reconcileOfframpOrder } from "../linq/offrampOrders";
+import { ONRAMP_NETWORK } from "../linq/onramp";
 import { webhookAmountSkippedTotal } from "../metrics";
-import { DEFAULT_NETWORK } from "../network";
 
 /**
  * Linq's webhook, for every rail.
@@ -20,8 +21,13 @@ import { DEFAULT_NETWORK } from "../network";
  * say which rail an event belongs to — only an `orderId` (and, optionally, a
  * `network`). So reconciliation is "find the order that id belongs to" using
  * the compound `(network, orderId)` key: the offramp table first, then the NGN
- * one. An id in neither is not ours. A missing network resolves to the
- * deployment's configured network; an invalid one is ignored.
+ * one. An id in neither is not ours. The network each lookup resolves to
+ * depends on the rail, because the two tables follow different rules: offramp
+ * rows are stored under the network the order was requested on, so a missing
+ * network falls back to the deployment's configured one, while onramp and bill
+ * rows exist only on mainnet (`ONRAMP_NETWORK`), so their lookup resolves
+ * there however the deployment is configured. An event that names an invalid
+ * network is ignored either way.
  *
  * The bill case is what made this necessary. An onramp delivering XLM shows up
  * on-chain, where the indexer already sees it and the address subscription
@@ -112,26 +118,60 @@ export function createLinqWebhookRouter(): Router {
           return;
         }
 
+        // A reconciliation that gives up is filed under the network the event
+        // resolved to *for that rail*, not under a constant: the offramp lookup
+        // resolves a missing network to the configured one, the NGN lookup to
+        // `ONRAMP_NETWORK`, and a failure record filed under the wrong network
+        // is counted and alerted on as the wrong chain's money.
+        const recordReconcileFailure = async (err: unknown, failureNetwork: string) => {
+          // The response has already gone, so this cannot fail the delivery.
+          // Logged loudly because the reconciliation is now missing and only the
+          // status poll will catch it up.
+          console.error("[linq] failed to reconcile webhook:", err);
+
+          // "Reconciliation gave up" is its own money-affecting failure: the
+          // event asserts money moved, and our rows no longer describe it. The
+          // rail is unknown here — the event may name an order in either table
+          // and the lookup itself is what failed. The error's name only: a
+          // database error's message is not operator-facing prose.
+          await recordMoneyFailure({
+            network: failureNetwork,
+            rail: "unknown",
+            kind: "reconcile_failed",
+            orderId: event.orderId,
+            providerCode: event.status ?? event.event,
+            message:
+              `Webhook event "${event.event}" for order ${event.orderId} could not be reconciled ` +
+              `(${(err as Error)?.name ?? "unknown error"}); only a status poll can catch it up.`,
+          });
+        };
+
         // Same reconciliation the periodic sweep uses, so a webhook that
         // arrives late and a poll that arrives first cannot disagree.
-        if (await reconcileOfframpOrder(reconcilable)) return;
+        try {
+          if (await reconcileOfframpOrder(reconcilable)) return;
+        } catch (err) {
+          await recordReconcileFailure(err, resolveEventNetwork(reconcilable) ?? network);
+          return;
+        }
 
         // Not an offramp order — try the onramp/bill table before giving up.
-        if (await reconcileNgnOrder(reconcilable)) return;
+        try {
+          if (await reconcileNgnOrder(reconcilable)) return;
+        } catch (err) {
+          await recordReconcileFailure(err, resolveNgnEventNetwork(reconcilable) ?? ONRAMP_NETWORK);
+          return;
+        }
         console.warn(`[linq] webhook for unknown order ${event.orderId}`);
       } catch (err) {
-        // The response has already gone, so this cannot fail the delivery.
-        // Logged loudly because the reconciliation is now missing and only the
-        // status poll will catch it up.
+        // Reaching this catch means the failure happened outside either
+        // reconcile call (for example while reading the amount). The best
+        // network available is then the one the event itself resolves to,
+        // falling back to the NGN rail's network, which is where a
+        // network-less event's order lives.
         console.error("[linq] failed to reconcile webhook:", err);
-
-        // "Reconciliation gave up" is its own money-affecting failure: the
-        // event asserts money moved, and our rows no longer describe it. The
-        // rail is unknown here — the event may name an order in either table
-        // and the lookup itself is what failed. The error's name only: a
-        // database error's message is not operator-facing prose.
         await recordMoneyFailure({
-          network: DEFAULT_NETWORK,
+          network: resolveEventNetwork(event) ?? ONRAMP_NETWORK,
           rail: "unknown",
           kind: "reconcile_failed",
           orderId: event.orderId,

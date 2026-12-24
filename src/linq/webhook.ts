@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 
 import { currentNetwork, parseNetwork, type Network } from "../network";
+import { ONRAMP_NETWORK } from "./onramp";
 
 /**
  * Verification for Linq's offramp webhooks.
@@ -83,6 +84,27 @@ export function resolveEventNetwork(
   event: Pick<LinqWebhookEvent, "network">,
 ): Network | null {
   if (event.network === undefined) return currentNetwork();
+  return parseNetwork(event.network);
+}
+
+/**
+ * Resolve the network an onramp or bill event applies to.
+ *
+ * Off-ramp rows are stored under the network the order was requested on, so
+ * {@link resolveEventNetwork} is right for them. Onramp and bill rows are not:
+ * `assertOnrampNetwork` refuses every network but {@link ONRAMP_NETWORK} before
+ * the row is written, so the whole `NgnOrder` table lives on mainnet however
+ * the deployment is configured. An event that omits its network — which real
+ * deliveries do — must therefore resolve to that network, not to
+ * `STELLAR_NETWORK`: with the documented live settings the configured-network
+ * fallback looks up `(testnet, orderId)`, finds nothing, and drops the only
+ * push that reports a biller refusing to vend. An event that names a valid
+ * network keeps today's behaviour, and an invalid name is still rejected.
+ */
+export function resolveNgnEventNetwork(
+  event: Pick<LinqWebhookEvent, "network">,
+): Network | null {
+  if (event.network === undefined) return ONRAMP_NETWORK;
   return parseNetwork(event.network);
 }
 

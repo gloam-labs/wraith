@@ -40,6 +40,7 @@
 
 import { LinqError, linqCall, linqTransport, retryOnProviderFailure, TOTAL_BUDGET_MS } from "./http";
 import { recordKycFailure, recordKycSuccess } from "../metrics";
+import type { Network } from "../network";
 
 export { unexplainedFailure } from "./http";
 
@@ -54,6 +55,20 @@ const call = linqCall;
 // ─── Network guard ───────────────────────────────────────────────────────────
 
 /**
+ * The one network an onramp or bill order can exist on.
+ *
+ * Every `NgnOrder` row is written with the request's network after
+ * `assertOnrampNetwork` has refused everything else, so this constant is the
+ * whole truth about where those rows live. The webhook carries no network of
+ * its own, and the documented live deployment runs `STELLAR_NETWORK=testnet`
+ * with `NETWORKS=testnet,mainnet`; resolving a missing network to the
+ * configured one would look for `(testnet, orderId)` and never find the row.
+ * The router gate and the webhook lookup both read this constant, so the two
+ * cannot drift apart again.
+ */
+export const ONRAMP_NETWORK: Network = "mainnet";
+
+/**
  * Refuse an onramp on anything but mainnet.
  *
  * Linq has no sandbox, so there is no testnet equivalent of this flow to fall
@@ -62,7 +77,7 @@ const call = linqCall;
  * worse than refusing: the money leaves and the wallet shows nothing.
  */
 export function assertOnrampNetwork(network: string): void {
-  if (network !== "mainnet") {
+  if (network !== ONRAMP_NETWORK) {
     throw new LinqError(
       "Buying with naira is only available on mainnet. The provider has no test environment, so this would move real money against a test wallet.",
       400,

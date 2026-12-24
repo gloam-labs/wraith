@@ -41,6 +41,8 @@ const tick = () => new Promise((r) => setImmediate(r));
 
 /** Injected once into offrampOrder.update, to make a reconciliation give up. */
 let failOfframpUpdateOnce: Error | null = null;
+/** Injected once into ngnOrder.update, for the same purpose on the NGN rail. */
+let failNgnUpdateOnce: Error | null = null;
 
 function model(table: keyof typeof tables) {
   return {
@@ -67,6 +69,12 @@ function model(table: keyof typeof tables) {
       if (table === "offrampOrder" && failOfframpUpdateOnce) {
         const injected = failOfframpUpdateOnce;
         failOfframpUpdateOnce = null;
+  failNgnUpdateOnce = null;
+        throw injected;
+      }
+      if (table === "ngnOrder" && failNgnUpdateOnce) {
+        const injected = failNgnUpdateOnce;
+        failNgnUpdateOnce = null;
         throw injected;
       }
       const row = tables[table].find((r) => matches(r, where));
@@ -160,6 +168,10 @@ import { withOpenApiResponseValidation } from "../../openapi/responseValidator";
 const mockStatus = getOfframpStatus as jest.Mock;
 
 const WEBHOOK_SECRET = "whsec_test_secret";
+// The documented live settings (#449): reads default to testnet while both
+// networks are indexed. Saved and restored so a developer shell's value
+// cannot leak between cases.
+const originalStellarNetwork = process.env.STELLAR_NETWORK;
 const OPS_TOKEN = "ops_token_correct_horse_battery";
 // Plainly fake. None of these identify anyone.
 const WALLET = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
@@ -220,7 +232,9 @@ beforeEach(() => {
   tables.moneyFailure.length = 0;
   nextId = 1;
   failOfframpUpdateOnce = null;
+  failNgnUpdateOnce = null;
   process.env.NETWORKS = "testnet,mainnet";
+  process.env.STELLAR_NETWORK = "testnet";
   process.env.LINQ_WEBHOOK_SECRET = WEBHOOK_SECRET;
   delete process.env.OPS_TOKEN;
   delete process.env.OFFRAMP_LOOKUP_MAX_FAILURES;
@@ -229,6 +243,11 @@ beforeEach(() => {
   linq = installFakeLinq();
   jest.spyOn(console, "warn").mockImplementation(() => {});
   jest.spyOn(console, "error").mockImplementation(() => {});
+});
+
+afterAll(() => {
+  if (originalStellarNetwork === undefined) delete process.env.STELLAR_NETWORK;
+  else process.env.STELLAR_NETWORK = originalStellarNetwork;
 });
 
 afterEach(() => {
@@ -393,10 +412,11 @@ describe("a rejected payout", () => {
 describe("an order that ended failed after the user paid", () => {
   it("is recorded on the rail the order was placed on", async () => {
     await recordNgnOrder({
-      // The webhook carries no network, so reconciliation resolves it with
-      // currentNetwork() — testnet by default. Seed the order on that same
-      // network or the compound-key lookup will not find it.
-      network: "testnet",
+      // Onramp and bill rows exist only on mainnet: the router gate refuses
+      // every other network before the row is written, and a network-less
+      // webhook resolves to that same network (#449) — not to STELLAR_NETWORK,
+      // which the documented live deployment leaves on testnet.
+      network: "mainnet",
       kind: "bill",
       orderId: "00000000-0000-4000-8000-0000000000b1",
       customerRef: "ref_test_0001",
@@ -421,7 +441,7 @@ describe("an order that ended failed after the user paid", () => {
     const failure = tables.moneyFailure[0];
     expect(failure.kind).toBe("order_failed");
     expect(failure.rail).toBe("bill");
-    expect(failure.network).toBe("testnet");
+    expect(failure.network).toBe("mainnet");
     expect(failure.orderId).toBe("00000000-0000-4000-8000-0000000000b1");
     expect(failure.message).toContain("Bill order ended as");
     expect(tables.ngnOrder[0].status).toBe("failed: provider declined");
@@ -429,7 +449,7 @@ describe("an order that ended failed after the user paid", () => {
 
   it("an onramp failure is recorded as onramp, not bill", async () => {
     await recordNgnOrder({
-      network: "testnet",
+      network: "mainnet",
       kind: "onramp",
       orderId: "00000000-0000-4000-8000-0000000000a1",
       customerRef: "ref_test_0001",
@@ -475,6 +495,9 @@ describe("when reconciliation gives up", () => {
     const failure = tables.moneyFailure[0];
     expect(failure.kind).toBe("reconcile_failed");
     expect(failure.rail).toBe("unknown");
+    // Filed under the network the event resolved to for the off-ramp rail —
+    // the row's own network — never under a constant (#449).
+    expect(failure.network).toBe("testnet");
     expect(failure.orderId).toBe(orderId);
     expect(failure.message).toContain("could not be reconciled");
     // The error's name only — its message carries database detail that stays
@@ -612,7 +635,7 @@ describe("a pending refund", () => {
 
   it("an onramp refund_pending writes no failure row; the refund itself does", async () => {
     await recordNgnOrder({
-      network: "testnet",
+      network: "mainnet",
       kind: "onramp",
       orderId: "00000000-0000-4000-8000-0000000000c1",
       customerRef: "ref_test_0002",
@@ -653,7 +676,7 @@ describe("a webhook whose naira amount cannot be used", () => {
 
   async function seedBill() {
     await recordNgnOrder({
-      network: "testnet",
+      network: "mainnet",
       kind: "bill",
       orderId: BILL_ID,
       customerRef: "ref_test_0001",
@@ -751,6 +774,104 @@ describe("a webhook whose naira amount cannot be used", () => {
   });
 });
 
+
+// ─── Network resolution for the NGN rail (#449) ─────────────────────────────
+
+describe("network resolution for the naira rails", () => {
+  const BILL_ID = "00000000-0000-4000-8000-0000000000d1";
+
+  async function seedBillOn(network: string) {
+    await recordNgnOrder({
+      network,
+      kind: "bill",
+      orderId: BILL_ID,
+      customerRef: "ref_test_network_449",
+      walletAddress: WALLET,
+      coin: "usdc",
+      amountStableCoin: 1,
+      amountNgn: 1500,
+      rate: 1500,
+      status: "processing",
+      billCategory: "airtime",
+      provider: "Fake Telco",
+    });
+  }
+
+  it("reconciles a network-less event to the mainnet bill row under the documented live settings", async () => {
+    await seedBillOn("testnet");
+    await seedBillOn("mainnet");
+    const app = makeApp();
+
+    await deliver(app, {
+      event: "order.completed",
+      orderId: BILL_ID,
+      status: "completed",
+      amountStableCoin: 1,
+      amountNGN: 1500,
+    });
+    await reconciled();
+
+    const mainnet = tables.ngnOrder.find((r) => r.network === "mainnet");
+    const testnet = tables.ngnOrder.find((r) => r.network === "testnet");
+    expect(mainnet).toMatchObject({
+      status: "completed",
+      settledStableCoin: "1",
+      settledNGN: "1500",
+    });
+    // Same id, other chain: untouched, because the NGN rail resolves a missing
+    // network to the one network those orders can exist on.
+    expect(testnet).toMatchObject({ status: "processing" });
+    expect(testnet?.settledStableCoin).toBeUndefined();
+  });
+
+  it("records a failed bill reported by webhook as a mainnet incident", async () => {
+    await seedBillOn("mainnet");
+    const app = makeApp();
+
+    await deliver(app, {
+      event: "order.failed",
+      orderId: BILL_ID,
+      status: "failed: provider declined",
+    });
+    await reconciled();
+
+    expect(tables.moneyFailure).toHaveLength(1);
+    expect(tables.moneyFailure[0]).toMatchObject({
+      network: "mainnet",
+      rail: "bill",
+      kind: "order_failed",
+      orderId: BILL_ID,
+    });
+    const metric = await moneyFailuresTotal.get();
+    const sample = metric.values.find((v) => {
+      const labels = v.labels as Record<string, string | number>;
+      return labels.rail === "bill" && labels.kind === "order_failed";
+    });
+    expect((sample!.labels as Record<string, string | number>).network).toBe("mainnet");
+  });
+
+  it("files a give-up on the NGN rail under the network the event resolved to", async () => {
+    await seedBillOn("mainnet");
+    const app = makeApp();
+    failNgnUpdateOnce = new Error("write lost mid-transaction");
+
+    const res = await deliver(app, {
+      event: "order.completed",
+      orderId: BILL_ID,
+      status: "completed",
+    });
+    await reconciled();
+
+    expect(res.status).toBe(200);
+    expect(tables.moneyFailure).toHaveLength(1);
+    expect(tables.moneyFailure[0]).toMatchObject({
+      network: "mainnet",
+      kind: "reconcile_failed",
+      orderId: BILL_ID,
+    });
+  });
+});
+
 // ─── GET /ops/failures — the operator surface ────────────────────────────────
 
 describe("GET /ops/failures", () => {
@@ -763,7 +884,7 @@ describe("GET /ops/failures", () => {
     });
     await reconciled();
     await recordNgnOrder({
-      network: "testnet",
+      network: "mainnet",
       kind: "bill",
       orderId: "00000000-0000-4000-8000-0000000000b2",
       customerRef: "ref_test_0001",

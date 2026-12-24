@@ -256,4 +256,63 @@ describe("Linq webhook order resolution", () => {
     expect(prisma.offrampOrder.findUnique).not.toHaveBeenCalled();
     expect(prisma.ngnOrder.findUnique).not.toHaveBeenCalled();
   });
+
+  it("resolves an omitted network to the rail the order lives on, under the documented live settings (#449)", async () => {
+    process.env.STELLAR_NETWORK = "testnet";
+    process.env.NETWORKS = "testnet,mainnet";
+    const testnet = seedNgn("testnet");
+    const mainnet = seedNgn("mainnet");
+
+    const res = await deliver(makeApp(), {
+      event: "order.completed",
+      orderId: ORDER_ID,
+      status: "completed",
+      amountStableCoin: 25,
+      amountNGN: 41250,
+      txHash: "stub-ngn-mainnet-only-tx",
+    });
+
+    expect(res.status).toBe(200);
+    await reconciled();
+
+    expect(mainnet).toMatchObject({
+      status: "completed",
+      settledStableCoin: "25",
+      settledNGN: "41250",
+      txHash: "stub-ngn-mainnet-only-tx",
+    });
+    expect(testnet).toMatchObject({ status: "initiated" });
+    expect(testnet.txHash).toBeUndefined();
+    expect(prisma.ngnOrder.findUnique).toHaveBeenCalledWith({
+      where: { network_orderId: { network: "mainnet", orderId: ORDER_ID } },
+    });
+  });
+
+  it("keeps the offramp lookup on the configured network when the event omits one (#449)", async () => {
+    process.env.STELLAR_NETWORK = "testnet";
+    const testnet = seedOfframp("testnet");
+
+    const res = await deliver(makeApp(), {
+      event: "order.completed",
+      orderId: ORDER_ID,
+      status: "completed",
+      amountStableCoin: 25,
+      amountNGN: 41250,
+      txHash: "stub-offramp-configured-network-tx",
+    });
+
+    expect(res.status).toBe(200);
+    await reconciled();
+
+    expect(testnet).toMatchObject({
+      status: "completed",
+      settledStableCoin: "25",
+      settledNGN: "41250",
+      depositTxHash: "stub-offramp-configured-network-tx",
+    });
+    expect(prisma.offrampOrder.findUnique).toHaveBeenCalledWith({
+      where: { network_orderId: { network: "testnet", orderId: ORDER_ID } },
+    });
+    expect(prisma.ngnOrder.findUnique).not.toHaveBeenCalled();
+  });
 });
