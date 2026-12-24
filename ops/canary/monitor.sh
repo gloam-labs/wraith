@@ -16,6 +16,10 @@ OBSERVATION_WINDOW="${OBSERVATION_WINDOW_SECONDS:-300}"
 echo "==> [canary/monitor] window=${OBSERVATION_WINDOW}s  poll=${POLL_INTERVAL}s"
 echo "    thresholds: error_rate<${MAX_ERROR_RATE}%  p99<${MAX_LATENCY}ms  health>${MIN_HEALTH_PCT}%"
 
+# Default expected values for clear failure reporting
+EXPECTED_HTTP_CODE="200"
+EXPECTED_METRICS_AVAILABLE="true"
+
 healthy_checks=0
 total_checks=0
 elapsed=0
@@ -32,7 +36,7 @@ while [[ $elapsed -lt $OBSERVATION_WINDOW ]]; do
   fi
 
   health_pct=$(( healthy_checks * 100 / total_checks ))
-  echo "    [${elapsed}s/${OBSERVATION_WINDOW}s] healthz=${http_code}  health_pct=${health_pct}%"
+  echo "    [${elapsed}s/${OBSERVATION_WINDOW}s] healthz=${http_code} (expected ${EXPECTED_HTTP_CODE})  health_pct=${health_pct}%"
 
   # ── Metrics probe (Prometheus-compatible) ─────────────────────────────────
   # Pull error rate from /metrics if Prometheus exposition is available.
@@ -59,12 +63,16 @@ while [[ $elapsed -lt $OBSERVATION_WINDOW ]]; do
       echo "==> [canary/monitor] FAIL: p99_latency=${latency_p99}ms > threshold=${MAX_LATENCY}ms"
       exit 1
     fi
+  else
+    # Metrics endpoint unreachable — report this clearly so operators know
+    # what was checked and what was received (nothing).
+    echo "    [metrics] CANARY_URL=${CANARY_URL}/metrics — no metrics data received (service may not be running)"
   fi
 done
 
 # ── Final health-rate check ────────────────────────────────────────────────
 if [[ "$health_pct" -lt "$MIN_HEALTH_PCT" ]]; then
-  echo "==> [canary/monitor] FAIL: health_pct=${health_pct}% < threshold=${MIN_HEALTH_PCT}%"
+  echo "==> [canary/monitor] FAIL: health_pct=${health_pct}% < threshold=${MIN_HEALTH_PCT}% (healthy checks: ${healthy_checks}/${total_checks})"
   exit 1
 fi
 
