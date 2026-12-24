@@ -974,3 +974,98 @@ describe("webhook route and periodic sweep enforce the same rule", () => {
     expect(mockOnramp).not.toHaveBeenCalled();
   });
 });
+
+describe("reconcileNgnOrder — settled figures are written only on endings (#448)", () => {
+  it("does not store in-flight amounts as settled figures on a non-terminal update, for a bill", async () => {
+    const row = seedNgn({ kind: "bill", orderId: "bill-processing-amounts" });
+
+    expect(
+      await reconcileNgnOrder({
+        orderId: row.orderId,
+        network: "mainnet",
+        event: "order.processing",
+        status: "processing",
+        amountStableCoin: 3,
+        amountNGN: 4500,
+        txHash: "9".repeat(64),
+      }),
+    ).toBe(true);
+
+    expect(row.status).toBe("processing");
+    expect(row.settledStableCoin).toBeNull();
+    expect(row.settledNGN).toBeNull();
+    // txHash is delivery evidence, not a settled figure: it is applied whenever
+    // the event carries one, as the offramp rail does.
+    expect(row.txHash).toBe("9".repeat(64));
+    expect(await terminalCount("bills")).toBe(0);
+
+    expect(
+      await reconcileNgnOrder({
+        orderId: row.orderId,
+        network: "mainnet",
+        event: "order.completed",
+        status: "completed",
+        amountStableCoin: 10,
+        amountNGN: 15000,
+      }),
+    ).toBe(true);
+
+    expect(row).toMatchObject({
+      status: "completed",
+      settledStableCoin: "10",
+      settledNGN: "15000",
+    });
+    expect(await terminalCount("bills", "completed")).toBe(1);
+  });
+
+  it("does not store in-flight amounts as settled figures on a non-terminal update, for an onramp", async () => {
+    const row = seedNgn({ kind: "onramp", orderId: "onramp-processing-amounts" });
+
+    expect(
+      await reconcileNgnOrder({
+        orderId: row.orderId,
+        network: "mainnet",
+        event: "order.processing",
+        status: "processing",
+        amountStableCoin: 1,
+        amountNGN: 1500,
+      }),
+    ).toBe(true);
+
+    expect(row.status).toBe("processing");
+    expect(row.settledStableCoin).toBeNull();
+    expect(row.settledNGN).toBeNull();
+  });
+
+  it("keeps settled figures intact when a failure ending arrives without amounts", async () => {
+    const row = seedNgn({ kind: "bill", orderId: "bill-failed-no-amounts" });
+
+    await reconcileNgnOrder({
+      orderId: row.orderId,
+      network: "mainnet",
+      event: "order.processing",
+      status: "processing",
+      amountStableCoin: 10,
+      amountNGN: 15000,
+    });
+    // The processing figures were never written, so there is nothing stale to
+    // keep; the failure ending then lands its own figures when it carries them.
+    expect(row.settledStableCoin).toBeNull();
+
+    expect(
+      await reconcileNgnOrder({
+        orderId: row.orderId,
+        network: "mainnet",
+        event: "order.failed",
+        status: "failed",
+        amountStableCoin: 0,
+        amountNGN: 0,
+      }),
+    ).toBe(true);
+
+    expect(row.status).toBe("failed");
+    expect(row.settledStableCoin).toBe("0");
+    expect(row.settledNGN).toBe("0");
+    expect(await terminalCount("bills", "failed")).toBe(1);
+  });
+});

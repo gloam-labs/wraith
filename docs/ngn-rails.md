@@ -545,7 +545,9 @@ events (such as `order.processing` arriving after `order.completed` or
 `orders_terminal_total` stay intact, and still lets through subsequent terminal
 statuses (`refunded`), failure endings (`rejected`), and refunds/reversals in
 progress (`refund_pending` — updating status for the sweep first and recording a
-money failure when the final ending arrives; [idempotency.md](./idempotency.md)). The 200 is sent *before* reconciling, because Linq times out at
+money failure when the final ending arrives; [idempotency.md](./idempotency.md)). Settled figures are written only when the arriving status is an
+ending, so an in-flight status carrying amounts cannot store an intermediate
+figure as the settled one. The 200 is sent *before* reconciling, because Linq times out at
 10 seconds and marks the delivery failed, and a database write on a throttled
 instance can outlast that.
 
