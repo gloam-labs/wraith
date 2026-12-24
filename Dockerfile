@@ -1,5 +1,5 @@
 # ── Stage 1: Install all deps + build TypeScript ─────────────────────────────
-FROM node:22-alpine AS builder
+FROM node:26-alpine AS builder
 
 # Prisma's engines need OpenSSL on Alpine (musl); without it engine loading
 # fails with "Error loading shared library" / libssl detection warnings.
@@ -17,7 +17,7 @@ COPY . .
 RUN npx --no-install tsc -p tsconfig.prod.json
 
 # ── Stage 2: Production-only image ────────────────────────────────────────────
-FROM node:22-alpine AS runner
+FROM node:26-alpine AS runner
 
 # OpenSSL for the Prisma query/schema engines at runtime (see builder stage).
 RUN apk add --no-cache openssl wget
