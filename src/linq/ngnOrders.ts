@@ -35,7 +35,7 @@ import { recordOrderTerminal, terminalStatusOf } from "../metrics";
 import { when } from "../prismaWhen";
 import { isFailureStatus, recordMoneyFailure } from "./moneyFailures";
 import { isRefundOrReversalInProgress } from "./providerStatus";
-import { crossCheckAmountNgn, NGN_SCALE_FACTOR, resolveEventNetwork } from "./webhook";
+import { crossCheckAmountNgn, NGN_SCALE_FACTOR, resolveNgnEventNetwork } from "./webhook";
 
 export type NgnOrderKind = "onramp" | "bill";
 
@@ -174,7 +174,8 @@ export async function findNgnOrder(
  * Apply a webhook event to an order we placed.
  *
  * Looked up by the compound `(network, orderId)` key. An explicit event
- * `network` wins; without one the deployment's configured network is used.
+ * `network` wins; without one `ONRAMP_NETWORK` ("mainnet") is used, because
+ * onramp and bill orders can only exist on mainnet.
  * Returns false when the network is invalid or the order is not ours, so the
  * caller can say so rather than silently succeeding. Nothing here creates a
  * row: an event for an order we never placed is not ours to act on.
@@ -188,7 +189,7 @@ export async function reconcileNgnOrder(event: {
   amountNGN?: number;
   txHash?: string;
 }): Promise<boolean> {
-  const network = resolveEventNetwork(event);
+  const network = resolveNgnEventNetwork(event);
   if (!network) return false;
 
   const existing = await prisma.ngnOrder.findUnique({
