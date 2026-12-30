@@ -1378,9 +1378,14 @@ Pagination uses <code>limit</code> (1–1000, default 100) and <code>offset</cod
 Refreshes are owned by the worker; there is no public refresh endpoint.</p>
 <p>The database must already contain working <code>ohlc.candles_*</code> tables and
 <code>ohlc.refresh_candles_*()</code> functions. They are not installed by Prisma's current
-startup path; the legacy <code>sql/001_ohlc_aggregates.sql</code> requires separate repair
-and deployment. These legacy aggregates do not separate networks, so they
-must not be used with a database containing transfers from multiple networks.</p>
+startup path; apply <code>sql/001_ohlc_aggregates.sql</code> directly to your Postgres database:</p>
+<pre><code class="bash"><span class="hl-0">psql</span><span class="hl-1"> </span><span class="hl-2">&quot;</span><span class="hl-9">$DATABASE_URL</span><span class="hl-2">&quot;</span><span class="hl-1"> </span><span class="hl-3">-f</span><span class="hl-1"> </span><span class="hl-2">sql/001_ohlc_aggregates.sql</span>
+</code><button type="button">Copy</button></pre>
+
+<p>The price columns (open, high, low, close) hold token transfer amounts in the token's
+smallest unit, not fiat market prices. These legacy aggregates do not separate
+networks, so they must not be used with a database containing transfers from
+multiple networks.</p>
 <p>The read route and scheduled refresh share one opt-in: set
 <code>OHLC_REFRESH_INTERVAL_MS=60000</code> to enable both after those database prerequisites
 are met. Unset, invalid, or <code>0</code> disables both; <code>SKIP_INDEXER=true</code> also disables
