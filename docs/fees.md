@@ -19,12 +19,17 @@ Unauthenticated and uncached (`Cache-Control: no-store`). Returns the active fee
 configuration for supported assets.
 
 - **Query Parameters:**
-  - `amount` *(optional, string)*: The amount being sent, formatted as a decimal
-    string (up to 7 decimal places). When provided, proportional fees scale with
-    the sent amount. When omitted, the endpoint answers with the configured
-    floor (`min`), ensuring backward compatibility for legacy clients.
+  - `amount` *(optional, string)*: The amount being sent, formatted as a
+    positive decimal string (up to 7 decimal places). When provided,
+    proportional fees scale with the sent amount. When omitted (or invalid), the
+    endpoint answers with the configured floor (`min`, falling back to the flat
+    amount), ensuring backward compatibility for legacy clients. In percent mode
+    with no floor configured, omitting `amount` omits that asset from `fees`.
 
-#### Example Response (Configured & Enabled)
+#### Example Response (Proportional Mode — `GET /fees?amount=100`)
+
+When `VEIL_FEE_PERCENT` is set, proportional pricing applies to **both** the
+issued asset and native XLM (each using its own floor and cap, when configured):
 
 ```json
 {
@@ -40,14 +45,21 @@ configuration for supported assets.
       "max": "2"
     },
     "XLM": {
-      "amount": "0.1",
+      "amount": "0.5",
       "assetCode": "XLM",
       "assetIssuer": null,
-      "destination": "GPLACEHOLDERDESTINATIONAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      "destination": "GPLACEHOLDERDESTINATIONAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "percent": "0.5",
+      "min": "0.5",
+      "max": "20"
     }
   }
 }
 ```
+
+When `VEIL_FEE_PERCENT` is unset, both assets instead operate in flat mode and
+each configured entry contains only `amount`, `assetCode`, `assetIssuer`, and
+`destination` (no `percent`, `min`, or `max`).
 
 #### Example Response (Disabled or Waived)
 
@@ -140,14 +152,14 @@ All twelve environment keys governing platform fees and auditing:
 | --- | ------- | ------------------ | ---------------------------- |
 | `VEIL_FEE_DESTINATION` | *(none)* | Stellar classic account (`G...`, 56 characters) receiving fee payments. Required to enable any fees. | If unset or not a valid `G...` 56-char address, all fees are disabled (`{ enabled: false, fees: {} }`). |
 | `VEIL_FEE_PERCENT` | *(none)* | Proportional fee rate percentage (e.g., `0.5` for 0.5%). Applies to both issued assets and XLM when set. | If $\le 0$, $> 100$, or non-numeric, proportional pricing is ignored and system falls back to flat fee (`VEIL_FEE_AMOUNT`). |
-| `VEIL_FEE_AMOUNT` | *(none)* | Flat fee in issued asset units (e.g., `0.1`). Used when percent is unset, and acts as fallback floor if `VEIL_FEE_MIN` is omitted. | If non-positive or $> 7$ decimal places, fee entry for issued asset is dropped. |
-| `VEIL_FEE_MIN` | *(none)* | Minimum fee floor for proportional issued asset pricing. | If non-positive or $> 7$ decimal places, falls back to `VEIL_FEE_AMOUNT` (or no floor). |
-| `VEIL_FEE_MAX` | *(none)* | Maximum fee cap for proportional issued asset pricing. | If non-positive or $> 7$ decimal places, ignored (no cap applied). |
+| `VEIL_FEE_AMOUNT` | *(none)* | Flat fee in issued asset units (e.g., `0.1`). Used when `VEIL_FEE_PERCENT` is unset, and acts as fallback floor if `VEIL_FEE_MIN` is omitted. | **Flat mode (`VEIL_FEE_PERCENT` unset):** if unset, non-positive, or $> 7$ decimal places, the issued asset entry is dropped. **Percent mode (`VEIL_FEE_PERCENT` set):** ignored when invalid/missing; `VEIL_FEE_MIN` is used if set, or no floor is applied (entry is still returned for any positive `?amount=` whose fee is $\ge 1$ stroop, and omitted if `?amount=` is absent or rounds down to `0`). |
+| `VEIL_FEE_MIN` | *(none)* | Minimum fee floor for proportional issued asset pricing. | If non-positive or $> 7$ decimal places, falls back to `VEIL_FEE_AMOUNT` (or no floor). If the effective floor (`min ?? flat`) strictly exceeds `VEIL_FEE_MAX`, the issued asset entry is dropped and a warning is logged once per process. |
+| `VEIL_FEE_MAX` | *(none)* | Maximum fee cap for proportional issued asset pricing. | If non-positive or $> 7$ decimal places, ignored (no cap applied). If strictly below the effective floor (`min ?? flat`), the issued asset entry is dropped and logged once per process. |
 | `VEIL_FEE_ASSET_CODE` | `USDC` | Asset code of the issued fee token. | Whitespace-trimmed; defaults to `USDC` if empty. |
-| `VEIL_FEE_ASSET_ISSUER` | *(none)* | Issuer account (`G...`) for the issued asset. Required to enable issued asset fees. | If unset or not a valid `G...` address, issued asset fees are dropped. |
-| `VEIL_FEE_AMOUNT_XLM` | *(none)* | Flat fee in native XLM units (e.g., `0.5`). Used when percent is unset, and acts as fallback floor if `VEIL_FEE_MIN_XLM` is omitted. | If non-positive or $> 7$ decimal places, native XLM fee is dropped. |
-| `VEIL_FEE_MIN_XLM` | *(none)* | Minimum fee floor for proportional native XLM pricing. | If non-positive or $> 7$ decimal places, falls back to `VEIL_FEE_AMOUNT_XLM`. |
-| `VEIL_FEE_MAX_XLM` | *(none)* | Maximum fee cap for proportional native XLM pricing. | If non-positive or $> 7$ decimal places, ignored (no cap applied). |
+| `VEIL_FEE_ASSET_ISSUER` | *(none)* | Issuer account (`G...`) for the issued asset. Required to enable issued asset fees. | If unset or not a valid `G...` address, issued asset fees are dropped (in both flat and percent modes). |
+| `VEIL_FEE_AMOUNT_XLM` | *(none)* | Flat fee in native XLM units (e.g., `0.5`). Used when `VEIL_FEE_PERCENT` is unset, and acts as fallback floor if `VEIL_FEE_MIN_XLM` is omitted. | **Flat mode (`VEIL_FEE_PERCENT` unset):** if unset, non-positive, or $> 7$ decimal places, the native XLM entry is dropped. **Percent mode (`VEIL_FEE_PERCENT` set):** ignored when invalid/missing; `VEIL_FEE_MIN_XLM` is used if set, or no floor is applied (XLM still charges the plain percentage for any positive `?amount=` whose fee is $\ge 1$ stroop, and is omitted if `?amount=` is absent or rounds down to `0`). |
+| `VEIL_FEE_MIN_XLM` | *(none)* | Minimum fee floor for proportional native XLM pricing. | If non-positive or $> 7$ decimal places, falls back to `VEIL_FEE_AMOUNT_XLM` (or no floor). If the effective floor (`min ?? flat`) strictly exceeds `VEIL_FEE_MAX_XLM`, the XLM entry is dropped and a warning is logged once per process. |
+| `VEIL_FEE_MAX_XLM` | *(none)* | Maximum fee cap for proportional native XLM pricing. | If non-positive or $> 7$ decimal places, ignored (no cap applied). If strictly below the effective floor (`min ?? flat`), the XLM entry is dropped and logged once per process. |
 | `VEIL_FEE_ALARM_PERCENT` | `10` | Disproportionate fee ceiling percentage. Quotes where `fee / sent > limit` trigger an alarm flag and increment metrics. | If non-numeric, $\le 0$, or $> 100$, defaults to `10`. |
 | `VEIL_FEE_REPORT_TOKEN` | *(none)* | Shared secret for `GET /fees/report` Bearer authentication. Constant-time SHA-256 compared. | If unset, `/fees/report` returns `503 not_configured`. |
 
@@ -225,12 +237,23 @@ resulting fee. This preserves auditability even if policies change subsequently:
 
 ### 5.1 How to Waive Fees
 
-To waive fees across all assets immediately:
+To waive fees across **all assets** immediately:
 1. Remove or comment out `VEIL_FEE_DESTINATION` in the deployment environment.
 2. Restart or reload the application process.
 
-To waive fees for a specific asset (e.g., XLM):
-- Unset `VEIL_FEE_AMOUNT_XLM`, `VEIL_FEE_MIN_XLM`, and `VEIL_FEE_MAX_XLM`.
+To waive fees for the **issued asset only** (e.g., USDC):
+- Unset `VEIL_FEE_ASSET_ISSUER` (works in both flat and percent modes). In flat
+  mode (`VEIL_FEE_PERCENT` unset), unsetting `VEIL_FEE_AMOUNT` also drops it.
+
+To waive fees for **native XLM only**:
+- **There is no switch to waive XLM alone while `VEIL_FEE_PERCENT` is set.**
+  Unsetting `VEIL_FEE_AMOUNT_XLM`, `VEIL_FEE_MIN_XLM`, and `VEIL_FEE_MAX_XLM`
+  only removes the XLM floor and cap: `configuredFees` still returns an `XLM`
+  entry with no floor and no cap, so XLM senders continue to pay the plain
+  percentage whenever `?amount=` is supplied (XLM is omitted only when `?amount=`
+  is absent or the computed fee rounds down to `0`).
+- Native XLM alone can only be waived in **flat mode** (when `VEIL_FEE_PERCENT`
+  is unset) by unsetting `VEIL_FEE_AMOUNT_XLM`.
 
 ### 5.2 Verifying Fee Waiver
 
