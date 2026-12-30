@@ -42,7 +42,9 @@ Both are wider than any single row above, so they are recorded here rather than
 repeated down the table:
 
 - **Network.** The read routes take `network` (or the `X-Network` header).
-  Go (#412) still has no way to pass it at all. Python takes `network` on
+  Go takes `wraith.WithNetwork` as a client default and a `Network` field on
+  each params struct as a per-call override, sent as the `network` query
+  parameter (#412). Python takes `network` on
   `WraithClient` as a default and on each method as an override, sent as the
   query parameter (#411).
   react-query takes a `network` option on `createWraithClient` (sent as

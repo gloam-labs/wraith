@@ -56,6 +56,7 @@ type byTxResponse struct {
 
 // ListParams holds the optional filters shared by the transfer list endpoints.
 type ListParams struct {
+	Network      string
 	ContractID   string
 	Token        string
 	EventType    []string
@@ -74,6 +75,7 @@ func (p *ListParams) Query() url.Values {
 	if p == nil {
 		return q
 	}
+	wraith.AddString(q, "network", p.Network)
 	wraith.AddString(q, "contractId", p.ContractID)
 	wraith.AddString(q, "token", p.Token)
 	wraith.AddStrings(q, "eventType", p.EventType)

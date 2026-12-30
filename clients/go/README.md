@@ -128,7 +128,7 @@ balance can differ from the on-chain balance.
 | `tokens`    | `tokens.New(c)`       | `List`                                        |
 | `hostfn`    | `hostfn.New(c)`       | `Logs`                                        |
 
-Options: `wraith.WithHTTPClient(*http.Client)` and `wraith.WithHeader(k, v)`.
+Options: `wraith.WithHTTPClient(*http.Client)`, `wraith.WithHeader(k, v)`, and `wraith.WithNetwork(network)`.
 `c.With(options...)` returns a copy of a client with more options.
 
 ### Webhooks
@@ -144,6 +144,38 @@ log, err := hooks.Deliveries(ctx, id, &webhooks.DeliveriesParams{Status: "failed
 
 Without it the API answers 401 (`Code` is `unauthorized`). An unknown id and an
 id with another secret both answer 404 (`not_found`).
+
+## Networks
+
+Wraith stores testnet and mainnet data in the same deployment. You can select
+the network either globally on the client or per call:
+
+### Default network for a client
+
+Use `wraith.WithNetwork` to set the default network for all requests made
+through that client:
+
+```go
+c := wraith.New("https://wraith.example.com", wraith.WithNetwork("mainnet"))
+```
+
+Valid values are `"testnet"` and `"mainnet"` (case-insensitive). Supplying an
+unknown network name is rejected client-side with a validation error before any
+HTTP request is sent.
+
+### Per-call override
+
+Every resource params struct has an optional `Network` field (`string`). When
+set, it overrides the client's default for that specific call by sending the
+`network` query parameter:
+
+```go
+// Read testnet on a client configured for mainnet:
+page, err := tc.Incoming(ctx, address, &transfers.ListParams{
+	Network: "testnet",
+	Limit:   wraith.IntPtr(50),
+})
+```
 
 ## Errors
 
@@ -221,6 +253,29 @@ the server returns `null` for these when the indexer has not committed a
 ledger yet or the latest ledger is unknown. Check for nil before
 dereferencing.
 
+### `accounts.Client.Summary` now takes optional `*accounts.SummaryParams`
+
+To support per-call contract and network filtering, the signature is now:
+
+```go
+Summary(ctx context.Context, address string, params *accounts.SummaryParams) (*Summary, error)
+```
+
+`SummaryParams` carries optional `ContractID` and `Network` fields. Pass `nil`
+to preserve the previous behaviour (all assets under the client's default
+network).
+
+### `status.Client.Get` now takes optional `*status.GetParams`
+
+To support per-call network selection, the signature is now:
+
+```go
+Get(ctx context.Context, params *status.GetParams) (*Status, error)
+```
+
+`GetParams` carries an optional `Network` field. Pass `nil` to use the client's
+default network.
+
 ## Coverage
 
 What the Go client reaches today, against the whole API. `✅` the group in full,
@@ -245,10 +300,6 @@ hand-rolling `net/http` against a documented route.
 The full table — every client, and why each gap is open or deliberate — is
 [docs/client-coverage.md](../../docs/client-coverage.md). Change this row and
 that row in the same PR.
-
-One per-client gap sits outside that table because it is about how the calls
-behave, not which routes exist: the client cannot select a network or filter a
-summary (#412).
 
 ## Development
 
