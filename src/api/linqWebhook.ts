@@ -10,7 +10,7 @@ import {
 import { recordMoneyFailure } from "../linq/moneyFailures";
 import { reconcileNgnOrder } from "../linq/ngnOrders";
 import { reconcileOfframpOrder } from "../linq/offrampOrders";
-import { webhookAmountSkippedTotal } from "../metrics";
+import { linqWebhookEventsTotal, webhookAmountSkippedTotal } from "../metrics";
 
 /**
  * Linq's webhook, for every rail.
@@ -51,6 +51,7 @@ export function createLinqWebhookRouter(): Router {
       if (!verifySignature(raw, signature, secret)) {
         // Deliberately terse. Saying which part failed tells a prober whether
         // they had the shape right.
+        linqWebhookEventsTotal.inc({ outcome: "bad_signature" });
         res.status(401).json({ error: "Invalid signature" });
         return;
       }
@@ -114,16 +115,24 @@ export function createLinqWebhookRouter(): Router {
 
         // Same reconciliation the periodic sweep uses, so a webhook that
         // arrives late and a poll that arrives first cannot disagree.
-        if (await reconcileOfframpOrder(reconcilable)) return;
+        if (await reconcileOfframpOrder(reconcilable)) {
+          linqWebhookEventsTotal.inc({ outcome: "accepted" });
+          return;
+        }
 
         // Not an offramp order — try the onramp/bill table before giving up.
-        if (await reconcileNgnOrder(reconcilable)) return;
+        if (await reconcileNgnOrder(reconcilable)) {
+          linqWebhookEventsTotal.inc({ outcome: "accepted" });
+          return;
+        }
+        linqWebhookEventsTotal.inc({ outcome: "unknown_order" });
         console.warn(`[linq] webhook for unknown order ${event.orderId}`);
       } catch (err) {
         // The response has already gone, so this cannot fail the delivery.
         // Logged loudly because the reconciliation is now missing and only the
         // status poll will catch it up.
         console.error("[linq] failed to reconcile webhook:", err);
+        linqWebhookEventsTotal.inc({ outcome: "reconcile_failed" });
 
         // "Reconciliation gave up" is its own money-affecting failure: the
         // event asserts money moved, and our rows no longer describe it. The

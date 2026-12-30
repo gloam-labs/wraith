@@ -211,6 +211,27 @@ function validAmount(value: string | undefined): string | null {
   return amount;
 }
 
+const warnedFloorAboveCapAssets = new Set<string>();
+
+/** Test seam: reset warned assets across tests. */
+export function _resetWarnedFloorAboveCap(): void {
+  warnedFloorAboveCapAssets.clear();
+}
+
+function logFloorAboveCap(
+  code: string,
+  floorVar: string,
+  floorVal: string,
+  capVar: string,
+  capVal: string,
+): void {
+  if (warnedFloorAboveCapAssets.has(code)) return;
+  warnedFloorAboveCapAssets.add(code);
+  console.warn(
+    `[fees] Fee floor in ${floorVar} (${floorVal}) exceeds fee cap in ${capVar} (${capVal}) for asset ${code}; dropping fee configuration.`,
+  );
+}
+
 /**
  * The fee for each asset we charge on, keyed by asset code.
  *
@@ -241,13 +262,30 @@ export function configuredFees(sentAmount?: number | string): Record<string, Pla
    * nothing worth naming. A percent with a floor and a cap keeps the small
    * sends cheap without making the large ones punitive.
    */
-  const entry = (code: string, issuer: string | null, flat: string | null, min: string | null, max: string | null): PlatformFee | null => {
+  const entry = (
+    code: string,
+    issuer: string | null,
+    flat: string | null,
+    min: string | null,
+    max: string | null,
+    minVar: string,
+    flatVar: string,
+    capVar: string,
+  ): PlatformFee | null => {
     if (percent === null) {
       // No rate configured: the flat amount, exactly as before.
       return flat ? { amount: flat, assetCode: code, assetIssuer: issuer, destination } : null;
     }
     const floor = min ?? flat;
     const cap = max;
+    if (floor !== null && cap !== null) {
+      const floorParts = parseDecimal(floor);
+      const capParts = parseDecimal(cap);
+      if (floorParts && capParts && compareDecimal(floorParts, capParts) > 0) {
+        logFloorAboveCap(code, min !== null ? minVar : flatVar, floor, capVar, cap);
+        return null;
+      }
+    }
     const sentParts = sentAmount !== undefined ? parseDecimal(decimalString(sentAmount)) : null;
     // Without an amount to price, answer with the floor — see `amount` above.
     const amount =
@@ -276,6 +314,9 @@ export function configuredFees(sentAmount?: number | string): Record<string, Pla
       validAmount(process.env.VEIL_FEE_AMOUNT),
       validAmount(process.env.VEIL_FEE_MIN),
       validAmount(process.env.VEIL_FEE_MAX),
+      "VEIL_FEE_MIN",
+      "VEIL_FEE_AMOUNT",
+      "VEIL_FEE_MAX",
     );
     if (fee) fees[issuedCode] = fee;
   }
@@ -287,6 +328,9 @@ export function configuredFees(sentAmount?: number | string): Record<string, Pla
     validAmount(process.env.VEIL_FEE_AMOUNT_XLM),
     validAmount(process.env.VEIL_FEE_MIN_XLM),
     validAmount(process.env.VEIL_FEE_MAX_XLM),
+    "VEIL_FEE_MIN_XLM",
+    "VEIL_FEE_AMOUNT_XLM",
+    "VEIL_FEE_MAX_XLM",
   );
   if (xlm) fees["XLM"] = xlm;
 

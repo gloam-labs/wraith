@@ -40,12 +40,19 @@ jobs:
         run: |
           URL="${INPUT_URL:-$STAGING_BASE_URL}"
           if [[ -z "$URL" ]]; then
-            echo "::error::No staging URL configured. Set the STAGING_BASE_URL secret or pass base_url via workflow_dispatch."
-            exit 1
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "base_url=${URL}" >> "$GITHUB_OUTPUT"
           fi
-          echo "base_url=${URL}" >> "$GITHUB_OUTPUT"
+
+      - name: Skip notice
+        if: steps.target.outputs.skip == 'true'
+        run: |
+          echo "::notice::No staging URL configured (STAGING_BASE_URL secret is unset and no base_url was passed). Load test skipped."
 
       - name: Run k6 load test
+        if: steps.target.outputs.skip == 'false'
         uses: grafana/run-k6-action@v1
         with:
           path: tests/load/transfers.k6.js

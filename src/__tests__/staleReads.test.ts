@@ -230,6 +230,24 @@ describe("Graceful stale reads during RPC outage (#164)", () => {
       });
     });
 
+    it("reports degraded, not healthy, when the saved cursor is ahead of the tip (#451)", async () => {
+      // A testnet reset restarts ledger sequences while the cursor stays in the
+      // millions: the lag goes negative, and a bare `lag <= maxLag` comparison
+      // used to read that as caught up.
+      mockGetLastIndexedLedger.mockResolvedValue(5_842_100);
+
+      const res = await request(app).get("/status");
+
+      expect(res.status).toBe(200);
+      expect(res.body.ok).toBe(true);
+      expect(res.body.status).toBe("degraded");
+      expect(res.body.stale).toBe(true);
+      expect(res.body.lastIndexedLedger).toBe(5_842_100);
+      expect(res.body.latestLedger).toBe(1050);
+      expect(res.body.lagLedgers).toBe(1050 - 5_842_100);
+      expect(res.headers["x-data-stale"]).toBe("true");
+    });
+
     it("returns status 'degraded' when RPC is down but DB is healthy", async () => {
       mockGetLatestLedger.mockRejectedValue(new Error("RPC down"));
 
@@ -311,6 +329,19 @@ describe("Graceful stale reads during RPC outage (#164)", () => {
       expect(res.body.ok).toBe(true);
       expect(res.body.status).toBe("healthy");
       expect(res.body.checks).toEqual({ db: true, rpc: true, indexerCaughtUp: true });
+    });
+
+    it("reports indexerCaughtUp false when the saved cursor is ahead of the tip (#451)", async () => {
+      mockGetLastIndexedLedger.mockResolvedValue(5_842_100);
+
+      const res = await request(app).get("/readyz");
+
+      expect(res.status).toBe(200);
+      expect(res.body.ok).toBe(true);
+      expect(res.body.status).toBe("degraded");
+      expect(res.body.checks).toEqual({ db: true, rpc: true, indexerCaughtUp: false });
+      expect(res.body.networks.testnet.checks.indexerCaughtUp).toBe(false);
+      expect(res.body.networks.testnet.lagLedgers).toBe(1050 - 5_842_100);
     });
 
     it("degrades to 200 with status 'degraded' when RPC is down but DB is healthy", async () => {

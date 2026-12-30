@@ -13,6 +13,8 @@ import {
   ledgersGapTotal,
   recordActiveSource,
   recordChainTip,
+  recordCursorAhead,
+  cursorAheadOfTip,
   initTombstoneMetrics,
   setIndexerNetworkState,
   type IndexerActiveSource,
@@ -320,6 +322,12 @@ export type LoopState = {
   /** Poll cycles since the last contract-liveness check. */
   tombstoneCycleCount: number;
   /**
+   * When the cursor-ahead-of-tip error was last logged for this loop (#451).
+   * Zero means it is not currently being reported, so the next occurrence
+   * logs immediately rather than waiting out the repeat interval.
+   */
+  cursorAheadLoggedAt: number;
+  /**
    * Set by {@link stopIndexerLoops}. The poll loop returns at the next
    * iteration and a crashed loop is not restarted, so a test suite can leave
    * no live loop behind.
@@ -382,6 +390,7 @@ export function createLoopState(network: Network): LoopState {
     lastProgressAt: Date.now(),
     totalIndexed: 0,
     tombstoneCycleCount: 0,
+    cursorAheadLoggedAt: 0,
     knownLpPools: new Set(lpPoolContractIds),
     stopped: false,
   };
@@ -628,6 +637,64 @@ function recordLedgerProgress(network: Network, fromLedger: number, highestLedge
 }
 
 /**
+ * How often the cursor-ahead-of-tip error repeats while the state persists.
+ *
+ * The loop polls every few seconds and would otherwise log the same line on
+ * every pass, burying everything else; minutes, not seconds, is the cadence an
+ * operator needs for a condition that only an operator can resolve.
+ */
+export const CURSOR_AHEAD_LOG_INTERVAL_MS = 5 * 60 * 1000;
+
+/**
+ * Assess, report, and never repair, a cursor that sits above the chain tip.
+ *
+ * After a testnet reset the network restarts its ledger sequences while the
+ * saved cursor stays in the millions, so `currentLedger >= target` holds on
+ * every pass and the loop sleeps forever without indexing or saying why. The
+ * same displacement happens when an RPC URL points at a different chain or a
+ * database is copied between environments.
+ *
+ * What this does: set `indexer_cursor_ahead_ledgers{network}` to the distance
+ * above the tip (zero in normal running, so the gauge returns to zero as soon
+ * as the state clears), and log one structured error at most every few
+ * minutes naming the network, the cursor and the tip.
+ *
+ * What it deliberately does not do: move the cursor backwards or delete rows.
+ * Rows from the old chain and the new one would then coexist under one
+ * network name, and deleting history is an operator decision — the runbook in
+ * `docs/testnet-reset.md` spells out the recovery steps. This function only
+ * reports; `pollOnce` and the cursor writes stay the only movers of the
+ * cursor, and both only ever advance it.
+ */
+export function assessCursorAhead(
+  loop: Pick<LoopState, "network" | "cursorAheadLoggedAt">,
+  cursorLedger: number,
+  tipLedger: number,
+  now: number = Date.now(),
+): boolean {
+  const ahead = cursorAheadOfTip(cursorLedger, tipLedger) ? cursorLedger - tipLedger : 0;
+  recordCursorAhead(loop.network, ahead);
+
+  if (ahead === 0) {
+    // Reset, so the *next* occurrence is reported at once rather than after
+    // the residue of a previous episode's repeat interval.
+    loop.cursorAheadLoggedAt = 0;
+    return false;
+  }
+
+  if (now - loop.cursorAheadLoggedAt >= CURSOR_AHEAD_LOG_INTERVAL_MS) {
+    loop.cursorAheadLoggedAt = now;
+    logger.error("indexer.cursor_ahead", {
+      network: loop.network,
+      cursorLedger,
+      tipLedger,
+      aheadLedgers: ahead,
+    });
+  }
+  return true;
+}
+
+/**
  * Periodic contract-liveness check (#137), run on its own cadence inside the
  * poll loop.
  *
@@ -806,6 +873,9 @@ export async function startIndexer(network?: Network): Promise<void> {
   // ── Determine start ledger ──────────────────────────────────────────────────
   const latestLedger = await withRetry(() => loop.sourceSwitcher.getLatestLedger(), net);
   recordChainTip(net, latestLedger);
+  // Pre-create the cursor-ahead series at zero, so a scrape before the first
+  // assessment shows the gauge rather than nothing at all (#451).
+  recordCursorAhead(net, 0);
   const lookback = resolveRpcMaxLookbackLedgers(net);
 
   // START_LEDGER is per-network too: the same sequence number means a
@@ -862,6 +932,10 @@ export async function startIndexer(network?: Network): Promise<void> {
     try {
       const tip = await withRetry(() => loop.sourceSwitcher.getLatestLedger(), net);
       recordChainTip(net, tip);
+      // Report, never repair: a cursor above the tip means the chain restarted
+      // or the endpoint moved, and only an operator can decide what happens to
+      // the rows already stored under this network (#451).
+      assessCursorAhead(loop, currentLedger, tip);
       const target = tip - TIP_LAG;
 
       if (currentLedger >= target) {

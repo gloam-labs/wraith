@@ -719,6 +719,35 @@ export function setIndexerNetworkState(network: Network, state: IndexerNetworkSt
 }
 
 /**
+ * Linq webhook events counted by outcome.
+ *
+ * Four mutually exclusive outcomes, covering every code path in the handler:
+ *
+ * - `accepted`           — signature verified, order found, reconciled.
+ * - `bad_signature`      — HMAC did not match; body was not read further.
+ * - `unknown_order`      — signature OK but the orderId was in neither table.
+ * - `reconcile_failed`   — an exception during reconciliation; order state
+ *                          may be stale until the next poll catches it up.
+ *
+ * `outcome` is bounded: it is drawn from this four-value set only.
+ * Never label by order id, amount, event type, or provider message.
+ */
+export const LINQ_WEBHOOK_OUTCOMES = [
+  "accepted",
+  "bad_signature",
+  "unknown_order",
+  "reconcile_failed",
+] as const;
+export type LinqWebhookOutcome = (typeof LINQ_WEBHOOK_OUTCOMES)[number];
+
+export const linqWebhookEventsTotal = new Counter({
+  name: "linq_webhook_events_total",
+  help: "Linq webhook events counted by outcome",
+  labelNames: ["outcome"] as const,
+  registers: [registry],
+});
+
+/**
  * Webhook `amountNGN` values discarded at the router.
  *
  * The event's status is still applied when this fires, so this counts lost
@@ -843,6 +872,75 @@ export const chainTipLedger = new Gauge({
   labelNames: ["network"] as const,
   registers: [registry],
 });
+
+/**
+ * How far the saved cursor sits above the chain tip, per network (#451).
+ *
+ * Zero in normal running. Non-zero means the cursor names ledgers the chain
+ * no longer has: a testnet reset restarted ledger sequences from the beginning
+ * while the saved cursor stayed in the millions, an RPC URL pointed at a
+ * different chain, or a database copied from another environment. The loop
+ * deliberately does not repair this on its own — see the runbook in
+ * `docs/testnet-reset.md` — so the gauge is the standing signal until an
+ * operator acts.
+ */
+export const indexerCursorAheadLedgers = new Gauge({
+  name: "indexer_cursor_ahead_ledgers",
+  help: "Ledgers the saved cursor sits above the chain tip, per network; zero in normal running",
+  labelNames: ["network"] as const,
+  registers: [registry],
+});
+
+/**
+ * How many ledgers above the tip a cursor may sit before it counts as ahead.
+ *
+ * Not zero, and not magic: the loop deliberately stays `TIP_LAG` (2) ledgers
+ * behind the tip it last saw, and two RPC nodes can briefly disagree about the
+ * tip by a handful of ledgers. A margin of 10 absorbs both without ever
+ * hiding a reset, which displaces the cursor by millions.
+ */
+export const CURSOR_AHEAD_MARGIN_LEDGERS = 10;
+
+/**
+ * Whether a saved cursor is ahead of the chain tip by more than the margin.
+ *
+ * Pure on purpose (#451): the decision is worth testing on its own, apart from
+ * the loop that acts on it, because the loop is hard to drive in a test and
+ * the comparison is easy to get subtly wrong — a negative lag must not read as
+ * "caught up".
+ */
+export function cursorAheadOfTip(
+  cursor: number | null,
+  tip: number | null,
+  margin: number = CURSOR_AHEAD_MARGIN_LEDGERS,
+): boolean {
+  if (typeof cursor !== "number" || typeof tip !== "number") return false;
+  return cursor - tip > margin;
+}
+
+/**
+ * Whether an indexer is caught up, given a tip and a saved cursor.
+ *
+ * `maxLag` is the tolerated lag. A cursor *ahead* of the tip is not caught up:
+ * after a testnet reset the lag goes negative, and a bare `lag <= maxLag` reads
+ * that as healthy — the exact comparison `/status` and `/readyz` used to make.
+ * A missing cursor or tip is also not caught up; it is unknown.
+ */
+export function isIndexerCaughtUp(
+  tip: number | null,
+  cursor: number | null,
+  maxLag: number,
+): boolean {
+  if (typeof tip !== "number" || typeof cursor !== "number") return false;
+  if (cursor > tip) return false;
+  return tip - cursor <= maxLag;
+}
+
+/** Record how far ahead of the tip a network's cursor sits; 0 clears it. */
+export function recordCursorAhead(network: Network, ledgers: number): void {
+  indexerCursorAheadLedgers.set({ network }, Math.max(0, ledgers));
+}
+
 
 /**
  * Wall-clock duration of instrumented database operations.
@@ -1163,6 +1261,45 @@ export function initTombstoneMetrics(networks: readonly Network[]): void {
       tombstoneChecksTotal.inc({ network, outcome }, 0);
     }
   }
+}
+
+export type OhlcBucket = "1m" | "1h" | "1d";
+export type OhlcRefreshOutcome = "ok" | "failed";
+
+/**
+ * OHLC candle refresh attempts, by bucket and outcome.
+ *
+ * Reported per bucket (1m, 1h, 1d) and outcome (ok, failed) so dashboards can
+ * distinguish a total outage from a single failing view.
+ */
+export const ohlcRefreshTotal = new Counter({
+  name: "ohlc_refresh_total",
+  help: "OHLC candle refresh attempts, by bucket and outcome",
+  labelNames: ["bucket", "outcome"] as const,
+  registers: [registry],
+});
+
+/**
+ * Timestamp of the last successful OHLC candle refresh per bucket.
+ *
+ * A gauge storing the Unix timestamp in seconds of the most recent successful
+ * refresh for each bucket.
+ */
+export const ohlcLastSuccessSeconds = new Gauge({
+  name: "ohlc_last_success_seconds",
+  help: "Unix timestamp in seconds of the last successful OHLC candle refresh by bucket",
+  labelNames: ["bucket"] as const,
+  registers: [registry],
+});
+
+/** Record an OHLC candle refresh outcome. */
+export function recordOhlcRefresh(bucket: OhlcBucket, outcome: OhlcRefreshOutcome): void {
+  ohlcRefreshTotal.inc({ bucket, outcome });
+}
+
+/** Set the timestamp of the last successful OHLC candle refresh for a bucket. */
+export function setOhlcLastSuccess(bucket: OhlcBucket, timestampSeconds: number = Math.floor(Date.now() / 1000)): void {
+  ohlcLastSuccessSeconds.set({ bucket }, timestampSeconds);
 }
 
 /** Serialize the registry in Prometheus text exposition format. */

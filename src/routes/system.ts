@@ -1,5 +1,5 @@
 import { Router, Request, Response, NextFunction } from "express";
-import { renderMetrics, metricsContentType } from "../metrics";
+import { renderMetrics, metricsContentType, isIndexerCaughtUp } from "../metrics";
 import { getAllCachedTokens } from "../tokenCache";
 import { parseOr400 } from "../openapi/validation";
 import { readyzQuerySchema } from "../openapi/schemas";
@@ -111,8 +111,10 @@ export function createSystemRouter(): Router {
       let indexerCaughtUp = false;
       try {
         lastIndexed = await getLastIndexedLedger(net);
-        const lag = lastIndexed !== null && latest !== null ? latest - lastIndexed : Infinity;
-        indexerCaughtUp = lag <= maxLag;
+        // A negative lag is not caught up (#451): after a testnet reset the
+        // saved cursor sits millions of ledgers above the new tip, and a bare
+        // `lag <= maxLag` read that as healthy.
+        indexerCaughtUp = isIndexerCaughtUp(latest, lastIndexed, maxLag);
       } catch {
         indexerCaughtUp = false;
       }
@@ -244,7 +246,13 @@ export function createSystemRouter(): Router {
         notRunning,
       };
 
-      if (rpcSuccess && latestLedger !== null && dependencies.railsUsable && notRunning.length === 0) {
+      // Negative lag is not caught up either (#451): the cursor naming ledgers
+      // the chain no longer has is the unhealthiest state this endpoint has,
+      // and it used to answer "healthy" because `-1999000 <= maxLag`. Only the
+      // comparison changes; the response keeps its shape.
+      const caughtUp = isIndexerCaughtUp(latestLedger, lastIndexedLedger, Infinity);
+
+      if (rpcSuccess && latestLedger !== null && caughtUp && dependencies.railsUsable && notRunning.length === 0) {
         res.json({
           ok: true,
           status: "healthy",
