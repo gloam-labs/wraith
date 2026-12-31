@@ -117,6 +117,21 @@ jobs:
             exit 1
           fi
 
+      - name: Canary monitoring summary
+        if: always()
+        run: |
+          echo "### Canary Monitor Results" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Observation window: ${{ env.OBSERVATION_WINDOW_SECONDS }}s" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Poll interval: ${{ env.POLL_INTERVAL_SECONDS }}s" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Error rate threshold: < ${{ env.MAX_ERROR_RATE_PCT }}%" >> "$GITHUB_STEP_SUMMARY"
+          echo "- p99 latency threshold: < ${{ env.MAX_LATENCY_P99_MS }}ms" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Min health check threshold: > ${{ env.MIN_HEALTH_CHECK_PCT }}%" >> "$GITHUB_STEP_SUMMARY"
+          # Show the CANARY_URL that was used (masked for security)
+          echo "- CANARY_URL: ${CANARY_URL:-<not set>}" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "${CANARY_URL:-}" == "" ]]; then
+            echo "- ⚠️  CANARY_URL secret was not configured — canary monitored localhost:3000 which is unreachable in CI" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   # ── Promote canary to 100% when stable ────────────────────────────────────
   promote:
     name: Promote canary to stable
