@@ -104,6 +104,15 @@ export interface PayBillParams {
    * Must be an address the user controls — their own wallet, never ours.
    */
   refundAddress: string;
+  /**
+   * Opaque bundle identifier assigned by the provider.
+   *
+   * For `billCategory: "data"` this is required and must be the `code` returned
+   * by `GET /ngn/bills/data-bundles`. For other categories it is ignored and may
+   * be omitted; airtime has no bundle concept (the amount is the product),
+   * while electricity and cableTV may carry a tariff plan code if desired.
+   */
+  bundleId?: string;
 }
 
 export interface BillOrderResponse {
@@ -158,6 +167,7 @@ export async function payBill(params: PayBillParams): Promise<BillOrderResponse>
     rate,
     coin,
     refundAddress,
+    bundleId,
   } = params;
 
   // These are our refusals, not the provider's. Without a code of their own
@@ -197,6 +207,7 @@ export async function payBill(params: PayBillParams): Promise<BillOrderResponse>
           amountStableCoin,
           rate,
           refundAddress,
+          bundleId,
           ...buildCoinFields(coin),
         },
       }),

@@ -980,6 +980,7 @@ export function createNgnRouter(
       rate,
       coin,
       refundAddress,
+      bundleId,
     } = req.body ?? {};
 
     if (
@@ -988,6 +989,13 @@ export function createNgnRouter(
       typeof customerId !== "string"
     ) {
       sendError(res, 400, "invalid_request", "customerRef, provider and customerId are required");
+      return;
+    }
+
+    // Validate bundleId for data category: the chosen bundle must be identified.
+    // For other categories it is accepted but ignored (passed through opaque).
+    if (billCategory === "data" && typeof bundleId !== "string") {
+      sendError(res, 400, "invalid_request", "bundleId is required for data billCategory");
       return;
     }
 
@@ -1038,12 +1046,15 @@ export function createNgnRouter(
         rate: Number(rate),
         coin: resolvedCoin,
         refundAddress,
+        bundleId: billCategory === "data" ? bundleId! : undefined,
       });
       recordOrderCreated("bills");
       res.json(order);
 
-      // `customerId` — the phone or meter number — is not passed on. It went to
-      // Linq and stops there; see the header of linq/ngnOrders.ts.
+      // Record the bundleId on the order so a later status poll or support question
+      // can say what was actually bought. customerId is not recorded (it is
+      // personal data under NDPA: phone number for airtime, meter number for
+      // electricity — never stored, never logged).
       void recordNgnOrder({
         network: requestNetwork(req),
         kind: "bill",
@@ -1057,6 +1068,7 @@ export function createNgnRouter(
         status: order.status,
         billCategory,
         provider,
+        ...(billCategory === "data" && bundleId ? { bundleId } : {}),
       });
     } catch (err) {
       sendLinqError(res, err);

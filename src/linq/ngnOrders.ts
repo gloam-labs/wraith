@@ -54,6 +54,8 @@ export interface RecordNgnOrderParams {
   status?: string;
   billCategory?: string;
   provider?: string;
+  /** Opaque bundle identifier — recorded for data bills so status can say what was bought. */
+  bundleId?: string;
 }
 
 /**
@@ -86,6 +88,7 @@ export async function recordNgnOrder(params: RecordNgnOrderParams): Promise<void
     status,
     billCategory,
     provider,
+    bundleId,
   } = params;
 
   const data = {
@@ -99,6 +102,7 @@ export async function recordNgnOrder(params: RecordNgnOrderParams): Promise<void
     ...when<Prisma.NgnOrderUncheckedCreateInput>(Boolean(status), { status }),
     ...when<Prisma.NgnOrderUncheckedCreateInput>(Boolean(billCategory), { billCategory }),
     ...when<Prisma.NgnOrderUncheckedCreateInput>(Boolean(provider), { provider }),
+    ...when<Prisma.NgnOrderUncheckedCreateInput>(Boolean(bundleId), { bundleId }),
   } satisfies Omit<Prisma.NgnOrderUncheckedCreateInput, "network" | "orderId">;
 
   try {
